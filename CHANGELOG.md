@@ -4,7 +4,7 @@
 
 ## 未发布
 
-- **DeepSeek V4.1 Flash / V4 Pro 扩到 1M 上下文。** 豆包工作网页版已经把这两个模型的上下文选择器扩到 256K / 300K / 1M，默认仍是 256K。插件之前固定按服务端下发的 `total_window_size: 300000` 声明，agent 发不到 1M。现在这两个模型对 magpie 声明 `limit.context: 1000000`，并在 `model_config` 里带上网页版同款的 `memory_profile_key: "1m"`；`model_extra_params` 保持服务端下发的形状不变。
+- **一批模型扩到 1M 上下文。** 豆包工作网页版已经给 DeepSeek V4.1 Flash / V4 Pro、GLM 5.3 / 5.3 Flash / 5.4、Kimi K3.1 Pro / 高速 / K3、Qwen 4 Max、MiMo V2.6 Flash 的上下文选择器加了 256K / 300K / 1M 三档，默认仍是 256K。插件之前固定按服务端下发的 `total_window_size` 声明，agent 发不到 1M。现在这些模型对 magpie 声明 `limit.context: 1000000`，并在 `model_config` 里带上网页版同款的 `memory_profile_key: "1m"`；`model_extra_params` 保持服务端下发的形状不变。在线菜单的 `context_length_config` 优先，离线基线才用已知模型表判断，服务端收回 1M 档时不会误发。
 
 ## 0.5.7（2026-12-07）
 

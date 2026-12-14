@@ -38,7 +38,7 @@ test('从 SSR 页面解析 office 模型菜单', () => {
   assert.ok(entry)
   assert.equal(entry.name, 'Qwen 4 Max')
   assert.equal(entry.key, 'person-qwen4-max')
-  assert.equal(entry.context, 300000)
+  assert.equal(entry.context, 1000000)
   assert.equal(entry.rate, 0.47)
 })
 

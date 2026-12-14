@@ -39,6 +39,14 @@ const model = (key, name, extra = {}) => ({
   agent_mode: extra.agentMode ?? 1,
   conversation_mode_list: extra.modes ?? ['office', 'creation'],
   model_extra_params: { total_window_size: String(extra.context ?? 300000), memory_profile: '300k_230' },
+  ...(extra.context1m === undefined ? {} : {
+    context_length_config: {
+      default_key: '256k',
+      option_list: (extra.context1m
+        ? [{ key: '256k', name: '256K' }, { key: '300k', name: '300K' }, { key: '1m', name: '1M' }]
+        : [{ key: '256k', name: '256K' }, { key: '300k', name: '300K' }]),
+    },
+  }),
   reasoning_effort_config: {
     default_level: extra.defaultLevel ?? 5,
     option_list: (extra.levels ?? [3, 4, 5]).map((level) => ({ level, name: String(level) })),
@@ -65,7 +73,7 @@ test('解析 office 模式的多模型菜单', () => {
   const glm = catalog.get('glm-5-3')
   assert.equal(glm.key, 'person-glm-5-3-261111')
   assert.deepEqual(glm.levels, { low: 3, high: 5, max: 7 })
-  assert.equal(glm.context, 300000)
+  assert.equal(glm.context, 1000000)
   assert.equal(glm.modeId, '3')
   assert.equal(glm.agentMode, 1)
   // DeepSeek 已开放 1M 档：上游菜单仍给 300000，插件按 1M 声明并带切档 key。
@@ -73,6 +81,38 @@ test('解析 office 模式的多模型菜单', () => {
   assert.equal(deepseek.context, 1000000)
   assert.equal(deepseek.memoryProfileKey, '1m')
   assert.equal(deepseek.extraParams.total_window_size, '300000')
+})
+
+test('离线兜底：已知支持 1M 的模型都扩到 1M，未支持的不动', () => {
+  const catalog = parseModels(menu([
+    model('person-glm-5-4', 'GLM 5.4'),
+    model('person-kimi-k3-1-pro-261111', 'Kimi K3.1 Pro'),
+    model('person-kimi-k3-261111', 'Kimi K3'),
+    model('person-mimo-v2-6-flash', 'MiMo V2.6 Flash'),
+    model('person-qwen4-max', 'Qwen 4 Max'),
+    model('person-mimo-v2-6-pro', 'MiMo V2.6 Pro'),
+    model('person-qwen3-8-max', 'Qwen 3.8 Max'),
+  ]))
+  for (const id of ['glm-5-4', 'kimi-k3-1-pro', 'kimi-k3', 'mimo-v2-6-flash', 'qwen4-max']) {
+    assert.equal(catalog.get(id).context, 1000000, `${id} 应到 1M`)
+    assert.equal(catalog.get(id).memoryProfileKey, '1m', `${id} 应带切档 key`)
+  }
+  for (const id of ['mimo-v2-6-pro', 'qwen3-8-max']) {
+    assert.equal(catalog.get(id).context, 300000, `${id} 保持 300K`)
+    assert.equal(catalog.get(id).memoryProfileKey, undefined, `${id} 不应带切档 key`)
+  }
+})
+
+test('在线 context_length_config 优先于已知模型表', () => {
+  // 在线明确给了 1m：即使模型不在已知表里也扩到 1M
+  const added = parseModels(menu([model('person-new-model-261201', 'New Model', { context1m: true })]))
+  assert.equal(added.get('new-model').context, 1000000)
+  assert.equal(added.get('new-model').memoryProfileKey, '1m')
+
+  // 在线明确没给 1m：即使模型名在已知表里也不切 1M
+  const removed = parseModels(menu([model('person-glm-5-4', 'GLM 5.4', { context1m: false })]))
+  assert.equal(removed.get('glm-5-4').context, 300000)
+  assert.equal(removed.get('glm-5-4').memoryProfileKey, undefined)
 })
 
 test('没有 office 模式时返回 null，交给基线兜底', () => {
@@ -130,7 +170,7 @@ test('magpieModels 输出符合 magpie 的 Model 形状', () => {
   assert.equal(m.api.npm, '@ai-sdk/openai-compatible')
   assert.equal(m.capabilities.toolcall, true)
   assert.equal(m.capabilities.reasoning, true)
-  assert.equal(m.limit.context, 300000)
+  assert.equal(m.limit.context, 1000000)
   assert.deepEqual(Object.keys(m.variants), ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(models['deepseek-v4-1-flash'].limit.context, 1000000)
   assert.equal(models['deepseek-v4-pro-ga'].limit.context, 1000000)
@@ -209,8 +249,8 @@ test('倍率写进 rate 字段，名字保持干净', () => {
   assert.equal(models['kimi-k3'].rate, 1.48)
   // 免费档用 0 表示不计费
   assert.equal(models['auto'].rate, 0)
-  // 上下文用真实值，界面自己渲染成 256K / 300K
-  assert.equal(models['glm-5-3'].limit.context, 300000)
+  // 上下文用真实值，界面自己渲染成 256K / 300K / 1M
+  assert.equal(models['glm-5-3'].limit.context, 1000000)
   assert.equal(models['auto'].limit.context, 256000)
   // 豆包按订阅额度扣费，没有每百万 token 的单价可填
   assert.deepEqual(models["glm-5-3"].cost, { input: 0, output: 0, cache: { read: 0, write: 0 } })
