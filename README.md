@@ -120,13 +120,13 @@ doubao auth status    # 想确认的话，这条能看出登没登上
 | --- | --- | --- | --- |
 | 自动 | 小额免费 | 256K | 免费 |
 | 豆包 2.1 Lite | 限时优惠 0.01x | 256K | 免费 |
-| DeepSeek V4.1 Flash | 限时优惠 0.01x | 300K | 免费 |
+| DeepSeek V4.1 Flash | 限时优惠 0.01x | 1M | 免费 |
 | Kimi K3.1 Pro | 0.95x | 300K | 免费 |
 | Kimi K3.1 Pro 高速 | 1.44x | 300K | 免费 |
 | Kimi K3 | 1.48x | 300K | 免费 |
 | GLM 5.3 | 0.80x | 300K | 免费 |
 | GLM 5.3 Flash | 0.08x | 300K | 免费 |
-| DeepSeek V4 Pro | 0.46x | 300K | 免费 |
+| DeepSeek V4 Pro | 0.46x | 1M | 免费 |
 | Qwen 3.8 Flash | 0.05x | 300K | 订阅 |
 | Qwen 4 Max | 新上线 0.47x | 300K | 订阅 |
 | Qwen 3.8 Max | 0.74x | 300K | 订阅 |
@@ -272,7 +272,7 @@ POST /alice/ug/campaign/landing/checkin  {"scene":"pc_incentive_task_mvp_v3"}
 
 上游不提供缓存命中数据（`usage` 里没有 `cached_tokens`）。插件按「这一轮没重发的部分」估算一个值填给客户端，但豆包实际计费不看这个——它的额度是按次扣的。
 
-模型上下文里报的 `limit.context` 是账号实际窗口（DeepSeek 系 300K，豆包系 256K）。
+模型上下文里报的 `limit.context` 是账号实际窗口（DeepSeek V4.1 Flash / V4 Pro 已开放 1M，其余 DeepSeek 系 300K，豆包系 256K）。DeepSeek 的 1M 档通过 `model_config.memory_profile_key: "1m"` 切换，和网页版选择器的请求形状一致。
 
 Linux 支持只在「粘贴 Cookie」这条路上验过。
 

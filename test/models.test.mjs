@@ -68,6 +68,11 @@ test('解析 office 模式的多模型菜单', () => {
   assert.equal(glm.context, 300000)
   assert.equal(glm.modeId, '3')
   assert.equal(glm.agentMode, 1)
+  // DeepSeek 已开放 1M 档：上游菜单仍给 300000，插件按 1M 声明并带切档 key。
+  const deepseek = catalog.get('deepseek-v4-1-flash')
+  assert.equal(deepseek.context, 1000000)
+  assert.equal(deepseek.memoryProfileKey, '1m')
+  assert.equal(deepseek.extraParams.total_window_size, '300000')
 })
 
 test('没有 office 模式时返回 null，交给基线兜底', () => {
@@ -100,6 +105,11 @@ test('基线菜单可用，且与账号截图里的模型一致', () => {
   const deepseek = catalog.get('deepseek-v4-1-flash')
   assert.equal(deepseek.key, 'person-deepseek-v4-1-flash-261017')
   assert.equal(deepseek.extraParams.memory_profile, '300k_230')
+  assert.equal(deepseek.context, 1000000)
+  assert.equal(deepseek.memoryProfileKey, '1m')
+  const deepseekPro = catalog.get('deepseek-v4-pro-ga')
+  assert.equal(deepseekPro.context, 1000000)
+  assert.equal(deepseekPro.memoryProfileKey, '1m')
 })
 
 test('selectModel 校验模型和推理强度', () => {
@@ -122,6 +132,8 @@ test('magpieModels 输出符合 magpie 的 Model 形状', () => {
   assert.equal(m.capabilities.reasoning, true)
   assert.equal(m.limit.context, 300000)
   assert.deepEqual(Object.keys(m.variants), ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(models['deepseek-v4-1-flash'].limit.context, 1000000)
+  assert.equal(models['deepseek-v4-pro-ga'].limit.context, 1000000)
 })
 
 test('没有语义的数字键用别名，而不是 doubao-9', () => {
