@@ -39,6 +39,10 @@ const model = (key, name, extra = {}) => ({
   agent_mode: extra.agentMode ?? 1,
   conversation_mode_list: extra.modes ?? ['office', 'creation'],
   model_extra_params: { total_window_size: String(extra.context ?? 300000), memory_profile: '300k_230' },
+  // 在线菜单下发的上下文档位；不传就是没有这个字段（多数账号的 SSR 是这样）
+  ...(extra.lengthKeys ? {
+    context_length_config: { option_list: extra.lengthKeys.map((key) => ({ key, name: key.toUpperCase() })) },
+  } : {}),
   reasoning_effort_config: {
     default_level: extra.defaultLevel ?? 5,
     option_list: (extra.levels ?? [3, 4, 5]).map((level) => ({ level, name: String(level) })),
@@ -68,6 +72,41 @@ test('解析 office 模式的多模型菜单', () => {
   assert.equal(glm.context, 300000)
   assert.equal(glm.modeId, '3')
   assert.equal(glm.agentMode, 1)
+})
+
+test('DeepSeek 的 1M 上下文：声明扩到 1M，并带切档 key', () => {
+  const catalog = parseModels(menu([
+    model('person-deepseek-v4-1-flash-261017', 'DeepSeek V4.1 Flash'),
+    model('person-deepseek-v4-pro-ga-260813', 'DeepSeek V4 Pro'),
+    model('person-glm-5-3-261111', 'GLM 5.3'),
+  ]))
+  const flash = catalog.get('deepseek-v4-1-flash')
+  assert.equal(flash.context, 1000000)
+  assert.equal(flash.memoryProfileKey, '1m')
+  // extra_params 保持服务端下发的形状，切档只靠 model_config.memory_profile_key
+  assert.equal(flash.extraParams.total_window_size, '300000')
+  assert.equal(flash.extraParams.memory_profile, '300k_230')
+  assert.equal(catalog.get('deepseek-v4-pro-ga').context, 1000000)
+  assert.equal(catalog.get('deepseek-v4-pro-ga').memoryProfileKey, '1m')
+  // 没确认开 1M 的模型不动
+  assert.equal(catalog.get('glm-5-3').context, 300000)
+  assert.equal(catalog.get('glm-5-3').memoryProfileKey, undefined)
+})
+
+test('在线上下文档位优先于已知模型表', () => {
+  // 在线给了 1m：不在已知表里的模型也扩到 1M
+  const given = parseModels(menu([
+    model('person-new-model-x', 'New Model X', { lengthKeys: ['256k', '300k', '1m'] }),
+  ]))
+  assert.equal(given.get('new-model-x').context, 1000000)
+  assert.equal(given.get('new-model-x').memoryProfileKey, '1m')
+
+  // 在线只给到 300k：即使模型在已知表里也不切 1M
+  const no1m = parseModels(menu([
+    model('person-deepseek-v4-1-flash-261017', 'DeepSeek V4.1 Flash', { lengthKeys: ['256k', '300k'] }),
+  ]))
+  assert.equal(no1m.get('deepseek-v4-1-flash').context, 300000)
+  assert.equal(no1m.get('deepseek-v4-1-flash').memoryProfileKey, undefined)
 })
 
 test('没有 office 模式时返回 null，交给基线兜底', () => {
@@ -100,6 +139,12 @@ test('基线菜单可用，且与账号截图里的模型一致', () => {
   const deepseek = catalog.get('deepseek-v4-1-flash')
   assert.equal(deepseek.key, 'person-deepseek-v4-1-flash-261017')
   assert.equal(deepseek.extraParams.memory_profile, '300k_230')
+  // DeepSeek 已开放 1M：基线里也按 1M 声明，并带切档 key
+  assert.equal(deepseek.context, 1000000)
+  assert.equal(deepseek.memoryProfileKey, '1m')
+  assert.equal(catalog.get('deepseek-v4-pro-ga').context, 1000000)
+  assert.equal(catalog.get('glm-5-3').context, 300000)
+  assert.equal(catalog.get('glm-5-3').memoryProfileKey, undefined)
 })
 
 test('selectModel 校验模型和推理强度', () => {
@@ -122,6 +167,9 @@ test('magpieModels 输出符合 magpie 的 Model 形状', () => {
   assert.equal(m.capabilities.reasoning, true)
   assert.equal(m.limit.context, 300000)
   assert.deepEqual(Object.keys(m.variants), ['low', 'medium', 'high', 'xhigh', 'max'])
+  // 1M 档的模型在 magpie 侧才敢收长会话
+  assert.equal(models['deepseek-v4-1-flash'].limit.context, 1000000)
+  assert.equal(models['deepseek-v4-pro-ga'].limit.context, 1000000)
 })
 
 test('没有语义的数字键用别名，而不是 doubao-9', () => {

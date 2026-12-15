@@ -63,6 +63,21 @@ test('上游请求体带齐桌面端需要的字段', () => {
   assert.equal(body.option.aggregate_params.provider_id, 'deepseek')
   assert.equal(body.option.conversation_init_ext.reasoning_effort, '5')
   assert.equal(body.messages[0].content_block[0].content.text_block.text, prepared.prompt)
+  assert.equal('memory_profile_key' in body.option.model_config, false, '默认档不带切档 key')
+})
+
+test('1M 模型在 model_config 里带 memory_profile_key', () => {
+  const session = { bot: '123456' }
+  const prepared = prepareRequest({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
+  const selected = {
+    itemId: 11, key: 'deepseek-v4-1-flash', modeId: 'mode_office', agentMode: 7,
+    extraParams: { provider_id: 'deepseek', memory_profile: '300k_230', total_window_size: '300000' },
+    memoryProfileKey: '1m', level: 5,
+  }
+  const body = upstreamBody(session, prepared, selected)
+  assert.equal(body.option.model_config.memory_profile_key, '1m')
+  // extra_params 保持服务端形状，与网页版切档时的请求一致
+  assert.equal(body.option.model_config.model_extra_params.total_window_size, '300000')
 })
 
 test('解析工具回复', () => {

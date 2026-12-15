@@ -2,6 +2,10 @@
 
 只记对使用者有影响的改动，内部重构不写。倒序排列。
 
+## 未发布
+
+- **DeepSeek 两档扩到 1M 上下文（#34）。** 豆包工作里 `DeepSeek V4.1 Flash` 和 `DeepSeek V4 Pro` 已经能给到 1M，但插件之前只读 `model_extra_params.total_window_size`（恒为 300000），对 magpie 永远声明 300K，请求里也不带切档参数，agent 根本不会发超过 300K 的会话进来。现在这两档对 magpie 声明 `limit.context: 1000000`，并在 `model_config` 里带上网页版同款的 `memory_profile_key: "1m"`（`model_extra_params` 保持服务端下发的形状不变）。在线菜单带 `context_length_config.option_list` 时以它为准——服务端收回 1M 档就不会误发；拿不到这份列表才用内置的已知模型表兜底。其余模型保持 300K / 256K。
+
 ## 0.6.0-rc.1（2026-12-06）
 
 **预览版。** 新增一条走本机豆包 CLI 的通路，模型能读写本地文件。原有的网页反代那条路一点没动。
