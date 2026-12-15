@@ -7,7 +7,9 @@ import { quotaWallError } from '../lib/errors.mjs'
 const WALL = '近 7 天免费额度已用完，预计12月11日 19:57 恢复'
 
 test('认得出实测的那句墙文', () => {
-  const hit = detectQuotaWall(WALL)
+  // 墙文没写年份，「12月11日」按 now 推年份。不固定 now 的话过了 12-11 这天
+  // 就会被推到明年，这条测试自己过期（12-15 起开始挂）。固定到当天之前。
+  const hit = detectQuotaWall(WALL, Date.UTC(2026, 11, 6))
   assert.ok(hit, '应该认出是墙')
   assert.equal(hit.resetsAt, Math.floor(Date.UTC(2026, 11, 11, 11, 57) / 1000), '北京时间 19:57 = UTC 11:57')
 })
