@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **菜单只在 `menuConfV2` 下的页面也能解析出模型（#38）。** 有的账号 `/chat` 的 SSR 里没有 `modeSelectData`，菜单直接挂在 `menuConfV2` 下。`parseSsrModels` 之前只认前者，这类账号永远退回 9 条基线，看不到 MiniMax M4 等在线模型。现在两个入口都扫，`modeSelectData` 优先。顺带跳过 `slugify` 算出空 id 的条目（`auto_tier_fast` / 较快，之前目录里会多一个 id 为 `""` 的模型）。
+- **「从客户端读取」不再因为没有 tea cache 而失败（#39）。** 新版客户端（2.40.21）的 tea cache 落在 snappy 压缩块里，裸字节扫描读不到，`webId` 恒为空，导入阶段就报「客户端标识 webId 缺失或无效」。现在 `webId` / `teaUuid` 允许为空，由 `session.ready()` 用 launch 下发的 `web_id` 补齐（粘贴 Cookie 那条路本来就靠这个机制）；`deviceId` 缺失仍报错。
 - **DeepSeek 两档扩到 1M 上下文（#34）。** 豆包工作里 `DeepSeek V4.1 Flash` 和 `DeepSeek V4 Pro` 已经能给到 1M，但插件之前只读 `model_extra_params.total_window_size`（恒为 300000），对 magpie 永远声明 300K，请求里也不带切档参数，agent 根本不会发超过 300K 的会话进来。现在这两档对 magpie 声明 `limit.context: 1000000`，并在 `model_config` 里带上网页版同款的 `memory_profile_key: "1m"`（`model_extra_params` 保持服务端下发的形状不变）。在线菜单带 `context_length_config.option_list` 时以它为准——服务端收回 1M 档就不会误发；拿不到这份列表才用内置的已知模型表兜底。其余模型保持 300K / 256K。
 
 ## 0.6.0-rc.1（2026-12-06）
