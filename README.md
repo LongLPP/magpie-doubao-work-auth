@@ -270,6 +270,8 @@ POST /alice/ug/campaign/landing/checkin  {"scene":"pc_incentive_task_mvp_v3"}
 
 Linux 支持只在「粘贴 Cookie」这条路上验过。
 
+走网页接口的模型跑在豆包的云端沙箱里：服务端会告诉模型它在 `/home/user/Doubao/chats/<id>`（工作区 `/home/user/.super_doubao/super-doubao-runtime/workspace`），请求体里没有能覆盖这个路径的字段。模型可能因此声称读不到本地文件，甚至编造 `ls` 的结果——要碰本机文件就用 `acp-` 开头的模型（见上面 0.6.0-rc.1 的说明）。
+
 ## 路径
 
 | 文件 | 位置 |
