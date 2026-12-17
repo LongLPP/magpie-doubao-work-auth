@@ -203,3 +203,34 @@ test('所有 profile 都没有 tea cache 时返回 undefined', async () => {
     await rm(base, { recursive: true, force: true })
   }
 })
+
+test('tea cache 读不到时只报 deviceId，webId/teaUuid 留空交给 ready() 补齐（issue #39）', async () => {
+  // 新版客户端（2.40.21）的 tea cache 落在 snappy 压缩块里，裸字节扫不到；
+  // 以前这里会硬失败「webId 缺失或无效」，现在 webId/teaUuid 空着，
+  // 由 session.ready() 用 launch 下发的 web_id 补上。
+  const base = await mkdtemp(join(tmpdir(), 'ud-'))
+  try {
+    const dir = join(base, 'Default', 'Local Storage', 'leveldb')
+    await mkdir(dir, { recursive: true })
+    const state = { aha: { device: { device_id: '7000000000000000001' } } }
+    const info = await _internal.readClientIdentity(join(base, 'Default'), state)
+    assert.equal(info.deviceId, '7000000000000000001')
+    assert.equal(info.webId, '')
+    assert.equal(info.teaUuid, '')
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('deviceId 也缺失时才报错（装错目录的情况）', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ud-'))
+  try {
+    await mkdir(join(base, 'Default', 'Local Storage', 'leveldb'), { recursive: true })
+    await assert.rejects(
+      () => _internal.readClientIdentity(join(base, 'Default'), {}),
+      /deviceId 缺失/,
+    )
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})

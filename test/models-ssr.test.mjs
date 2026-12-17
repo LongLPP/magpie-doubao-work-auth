@@ -66,6 +66,49 @@ test('页面里有多处 modeSelectData 时继续找可用的那一处', () => {
   assert.ok(catalog.has('qwen4-max'))
 })
 
+test('页面没有 modeSelectData、菜单直接挂在 menuConfV2 下时也能解析（issue #38）', () => {
+  const data = officeMenu([
+    model('person-minimax-m4', 'MiniMax M4'),
+    model('person-kimi-k3-261111', 'Kimi K3'),
+  ])
+  const page = `<html><script>window.__SSR__ = ${JSON.stringify(data)};</script></html>`
+  assert.ok(!page.includes('modeSelectData'), '这页不该有 modeSelectData')
+  const catalog = parseSsrModels(page)
+  assert.ok(catalog, 'menuConfV2 也要解析得出来')
+  assert.ok(catalog.has('minimax-m4'))
+  assert.ok(catalog.has('kimi-k3'))
+})
+
+test('两个入口都在时 modeSelectData 优先', () => {
+  const good = JSON.stringify({ modeSelectData: officeMenu([model('person-qwen4-max', 'Qwen 4 Max')]) })
+  const other = JSON.stringify({ menuConfV2: officeMenu([model('person-minimax-m4', 'MiniMax M4')]).menuConfV2 })
+  const page = `<script>window.a = ${good};</script><script>window.b = ${other};</script>`
+  const catalog = parseSsrModels(page)
+  assert.ok(catalog)
+  assert.ok(catalog.has('qwen4-max'), 'modeSelectData 里的应该优先')
+  assert.ok(!catalog.has('minimax-m4'))
+})
+
+test('modeSelectData 里没有 office 菜单时，退到 menuConfV2（issue #38）', () => {
+  const empty = JSON.stringify({ modeSelectData: { menuConfV2: { mode_list: { item_list: [] } } } })
+  const other = JSON.stringify({ menuConfV2: officeMenu([model('person-minimax-m4', 'MiniMax M4')]).menuConfV2 })
+  const page = `<script>window.a = ${empty};</script><script>window.b = ${other};</script>`
+  const catalog = parseSsrModels(page)
+  assert.ok(catalog)
+  assert.ok(catalog.has('minimax-m4'))
+})
+
+test('空 id 的条目被跳过（issue #38：auto_tier_fast / 较快）', () => {
+  const catalog = parseSsrModels(html(officeMenu([
+    model('auto_tier_fast', '较快'),
+    model('person-minimax-m4', 'MiniMax M4'),
+  ])))
+  assert.ok(catalog)
+  assert.equal(catalog.has(''), false, '不该有 id 为空的条目')
+  assert.equal(catalog.has('minimax-m4'), true)
+  assert.equal(catalog.size, 1)
+})
+
 test('没有 office 模式时返回 null', () => {
   const page = html({
     menuConfV2: {
