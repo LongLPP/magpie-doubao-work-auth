@@ -53,12 +53,12 @@ function makeRequest(model = 'acp-x', text = '你好') {
   })
 }
 
-test('默认超时值：空闲 90 秒、硬上限 10 分钟', () => {
-  // 实测 p90 首字 11.4 秒、整体 p90 12.7 秒、历史极值 38 秒，
-  // 空闲阈值取 90 秒留足余量；硬上限只防无限挂。
-  assert.equal(DEFAULT_IDLE_MS, 90_000)
+test('默认超时值：空闲 3 分钟、硬上限 10 分钟', () => {
+  // 短对话实测 p90 首字 11.4 秒、极值 38 秒；但长任务首次输出实测能到 115 秒
+  // （issue #36），90 秒会被误杀，提到 3 分钟。
+  assert.equal(DEFAULT_IDLE_MS, 180_000)
   assert.equal(DEFAULT_HARD_MS, 10 * 60 * 1000)
-  assert.ok(DEFAULT_IDLE_MS > 38_000, '空闲阈值要覆盖实测的历史极值')
+  assert.ok(DEFAULT_IDLE_MS > 116_000, '空闲阈值要覆盖长任务首次输出的实测值')
 })
 
 test('一直有输出时，即使总时长超过空闲阈值也不切断', async () => {
