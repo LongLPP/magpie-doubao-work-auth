@@ -151,6 +151,42 @@ stdin.on('data', async (chunk) => {
         continue
       }
 
+      // 发一个 fs/read_text_file 给客户端，把读到的内容作为回复吐回来
+      // （模拟 CLI 处理本地文件工具时向客户端要文件内容，issue #36）
+      if (mode === 'fsread') {
+        const answer = await askClient('fs/read_text_file', {
+          sessionId,
+          path: process.env.FAKE_ACP_READ_PATH || '',
+        })
+        const text = typeof answer?.content === 'string'
+          ? answer.content
+          : `NO_CONTENT:${JSON.stringify(answer ?? null)}`
+        notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+        })
+        send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+        continue
+      }
+
+      // 每隔 400ms 发一次 fs 请求、共 3 次。配合 idleMs=700 跑：
+      // 若 fs 请求不算「还在动」，会被空闲超时切断（issue #36）。
+      if (mode === 'fsidle') {
+        for (let i = 0; i < 3; i += 1) {
+          await new Promise((r) => setTimeout(r, 400))
+          await askClient('fs/read_text_file', {
+            sessionId,
+            path: process.env.FAKE_ACP_READ_PATH || '',
+          })
+          notify('session/update', {
+            sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: String(i) } },
+          })
+        }
+        send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+        continue
+      }
+
       // 提到「写」「write」就发一次授权请求，模拟 write 工具
       if (/写|write/i.test(text)) {
         const toolCallId = 'tc-1'

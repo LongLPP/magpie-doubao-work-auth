@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { readFile, writeFile, rm } from 'node:fs/promises'
 import { AcpClient, translateAcpError, allowPermission, denyPermission, cliAvailable } from '../lib/acp.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -217,4 +219,48 @@ test('错误翻译：认得出登录、参数、其它', () => {
 test('cliAvailable() 是个布尔值，不会抛', () => {
   const value = cliAvailable()
   assert.equal(typeof value, 'boolean')
+})
+
+test('fs/read_text_file：CLI 来要文件内容时把内容回给它（issue #36）', async () => {
+  const file = join(tmpdir(), `acp-fs-${process.pid}-${Date.now()}.txt`)
+  await writeFile(file, 'hello from fs', 'utf8')
+  const c = client({ FAKE_ACP_MODE: 'fsread', FAKE_ACP_READ_PATH: file }, {
+    requestHandler: async (method, params) => {
+      if (method === 'fs/read_text_file') return { content: await readFile(params.path, 'utf8') }
+      return undefined
+    },
+  })
+  try {
+    const chunks = []
+    c.onUpdate((p) => {
+      const u = p?.update
+      if (u?.sessionUpdate === 'agent_message_chunk') chunks.push(u.content?.text ?? '')
+    })
+    await c.newSession('/tmp')
+    await c.prompt('fake-session-1', '读一下文件')
+    assert.equal(chunks.join(''), 'hello from fs')
+  } finally {
+    c.stop()
+    c._restoreEnv()
+    await rm(file, { force: true })
+  }
+})
+
+test('onActivity：服务端请求也算「还在动」（issue #36）', async () => {
+  const file = join(tmpdir(), `acp-fs-${process.pid}-${Date.now()}.txt`)
+  await writeFile(file, 'x', 'utf8')
+  const c = client({ FAKE_ACP_MODE: 'fsread', FAKE_ACP_READ_PATH: file }, {
+    requestHandler: async (method) => (method === 'fs/read_text_file' ? { content: 'x' } : undefined),
+  })
+  let activity = 0
+  c.onActivity(() => { activity += 1 })
+  try {
+    await c.newSession('/tmp')
+    await c.prompt('fake-session-1', 'go')
+    assert.ok(activity > 0, '通知和服务端请求都会触发活动事件')
+  } finally {
+    c.stop()
+    c._restoreEnv()
+    await rm(file, { force: true })
+  }
 })

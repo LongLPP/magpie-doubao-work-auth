@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { writeFile, rm } from 'node:fs/promises'
 import { AcpClient } from '../lib/acp.mjs'
 import { chatAcp, DEFAULT_IDLE_MS, DEFAULT_HARD_MS } from '../lib/acp-chat.mjs'
 
@@ -121,5 +122,39 @@ test('中断时会通知 CLI 取消，不让它在后台白跑', async () => {
   } finally {
     client.stop()
     delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('CLI 发 fs 请求期间不算空闲，不被空闲超时切断（issue #36）', async () => {
+  // 模拟 CLI 边干活边向客户端要文件内容：每 400ms 一次 fs 请求，共 3 次。
+  // 配合 idleMs=700：若 fs 请求不重置空闲计时器，第一次 400ms 后不会被切，
+  // 但接下 400+400ms 之间的距离会超过 700ms 被切。只有「请求算活动」才跑得完。
+  const file = join(tmpdir(), `acp-fs-${process.pid}-${Date.now()}.txt`)
+  await writeFile(file, 'hi', 'utf8')
+  process.env.FAKE_ACP_MODE = 'fsidle'
+  process.env.FAKE_ACP_READ_PATH = file
+  const client = new AcpClient({
+    exe: fakeExe,
+    args: fakeArgs,
+    idleMs: 0,
+    requestHandler: async (method) => (method === 'fs/read_text_file' ? { content: 'hi' } : undefined),
+  })
+  try {
+    const response = await chatAcp(
+      { client, sessions: makeSessions(), keyOf: () => 'k', idleMs: 700 },
+      makeRequest(),
+    )
+    const events = await drain(response)
+    const text = events
+      .filter((e) => e !== '[DONE]')
+      .map((e) => e?.choices?.[0]?.delta?.content ?? '')
+      .join('')
+    assert.equal(text, '012', '三次 fs 请求都完成')
+    assert.ok(!events.some((e) => e?.error), `不该出现错误帧：${JSON.stringify(events.find((e) => e?.error))}`)
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+    delete process.env.FAKE_ACP_READ_PATH
+    await rm(file, { force: true })
   }
 })

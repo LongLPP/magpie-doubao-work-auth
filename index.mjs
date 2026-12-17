@@ -18,6 +18,8 @@
 import { buildProvider, buildModels, magpieModels } from './lib/models.mjs'
 import { DesktopSession, FALLBACK_BOT } from './lib/session.mjs'
 import { importDesktop } from './lib/desktop.mjs'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { cookiesFromHeader, clientInfoFromCookies } from './lib/cookie-import.mjs'
 import { cookiesFromDebugPort, launchDebugBrowser } from './lib/cdp.mjs'
 import { saveAccount, loadAccount, listAccounts, removeAccount } from './lib/vault.mjs'
@@ -62,15 +64,42 @@ const ACP_FAIL_TTL = 30 * 1000
  */
 const LARGE_BODY = 1 * 1024 * 1024
 
+/** 取文件内容的某一段（line 是 1 起的行号，limit 是行数）。没给就整份。 */
+function sliceLines(content, line, limit) {
+  const start = Number(line)
+  const count = Number(limit)
+  if (!Number.isFinite(start) && !Number.isFinite(count)) return content
+  const lines = content.split('\n')
+  const from = Number.isFinite(start) && start > 1 ? start - 1 : 0
+  const to = Number.isFinite(count) && count > 0 ? from + count : undefined
+  return lines.slice(from, to).join('\n')
+}
+
 /** 懒创建。CLI 没装就不该走到这里（模型列表里不会出现 ACP 模型）。 */
 function getAcpClient() {
   if (!acpClient) {
     acpClient = new AcpClient({
       // 授权策略：批准。ACP 的工具读文件不需要授权，写文件和跑命令才会问。
       // 想改成「先问用户」的话，这里换成 denyPermission() 并自己接管审批。
-      requestHandler: async (method) => {
+      requestHandler: async (method, params) => {
         if (method === 'session/request_permission') {
           return { outcome: { outcome: 'selected', optionId: 'allow_once' } }
+        }
+        // initialize 里我们声明了 fs.readTextFile / writeTextFile 能力，CLI 真会
+        // 发这两个请求过来。以前这里一律回 null，CLI 拿到 null 就停在那儿等，
+        // 什么都不推——chat 层 90 秒后判空闲超时切断（issue #36）。
+        if (method === 'fs/read_text_file') {
+          const path = String(params?.path ?? '')
+          if (!path) throw new Error('fs/read_text_file 没带 path。')
+          const content = await readFile(path, 'utf8')
+          return { content: sliceLines(content, params?.line, params?.limit) }
+        }
+        if (method === 'fs/write_text_file') {
+          const path = String(params?.path ?? '')
+          if (!path) throw new Error('fs/write_text_file 没带 path。')
+          await mkdir(dirname(path), { recursive: true })
+          await writeFile(path, String(params?.content ?? ''), 'utf8')
+          return null
         }
         return undefined
       },
