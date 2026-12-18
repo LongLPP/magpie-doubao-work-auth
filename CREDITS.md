@@ -42,7 +42,7 @@
 | [@larchsis](https://github.com/larchsis) | 更新后登录被退出的反馈 | [#13](https://github.com/miaocell/magpie-doubao-work-auth/issues/13) |
 | [@gan115](https://github.com/gan115) | 浏览器登录报错 | [#2](https://github.com/miaocell/magpie-doubao-work-auth/issues/2) |
 
-## 竞品参考
+## 同类项目参考
 
 排查过程中参考了两个同类项目的公开记录，有些结论（比如签到只能电脑版做、device_id 的作用、SSE 的几种缺陷）是从它们的 issue 和文档里先看到的：
 
