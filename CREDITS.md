@@ -25,6 +25,13 @@
 | [@xmb910715](https://github.com/xmb910715) | 沙箱现象的截图和复现条件 | [#28](https://github.com/miaocell/magpie-doubao-work-auth/issues/28) |
 | [@fu827707013](https://github.com/fu827707013) | 同上，并给出了具体会话 id | [#29](https://github.com/miaocell/magpie-doubao-work-auth/issues/29) |
 | [@sabercomo](https://github.com/sabercomo) | macOS 上「从客户端读取」必然失败，连 macOS 的 OSCrypt 细节都给出来了（钥匙串 Safe Storage、PBKDF2-SHA1 saltysalt 1003 次、AES-128-CBC IV 16 空格、明文前 32 字节是 host_key 的 SHA-256），还给了最小改动方案 | [#31](https://github.com/miaocell/magpie-doubao-work-auth/issues/31) |
+| [@pigman18](https://github.com/pigman18) | 发现豆包工作已经给一批模型开放了 1M 上下文，并给出了网页版切档时 `model_config.memory_profile_key` 的正确用法；`estimate` 一版的 PR 也是他提的。1M 这事的起点 | [PR #35](https://github.com/miaocell/magpie-doubao-work-auth/pull/35) |
+| [@bibibiu-84](https://github.com/bibibiu-84) | 定位到 `parseSsrModels` 只认 `modeSelectData`、页面把菜单放在 `menuConfV2` 下时整份菜单丢失，还给了两个入口的对照和最小修法 | [#38](https://github.com/miaocell/magpie-doubao-work-auth/issues/38) |
+| [@zhushihao](https://github.com/zhushihao) | 新版客户端（2.40.21）的 tea cache 落在 snappy 压缩块里导致 `webId` 恒为空——把 hex 里 snappy copy 标签和键前缀压缩的布局都扒出来了，还给出了「webId 先留空、交给 ready() 补齐」的改法 | [#39](https://github.com/miaocell/magpie-doubao-work-auth/issues/39) |
+| [@haleaa](https://github.com/haleaa) | ACP 通路长任务 90 秒被空闲超时误杀的问题，附了 CLI 原生日志；还指出 `initialize` 声明了 fs 能力却没实现 | [#36](https://github.com/miaocell/magpie-doubao-work-auth/issues/36) |
+| [@LFZY-WE](https://github.com/LFZY-WE) | 「无法获取模型 ECONNREFUSED」的完整环境信息和 bun 直连测试，把范围缩到代理设置 | [#37](https://github.com/miaocell/magpie-doubao-work-auth/issues/37) |
+| [@strange2000](https://github.com/strange2000) | 工具调用里出现 `name` 为 `undefined` 的坏调用导致整轮 502 的反馈 | [#27](https://github.com/miaocell/magpie-doubao-work-auth/issues/27) |
+| [@huazhisong](https://github.com/huazhisong) | macOS M 芯片上调 DeepSeek 4.1 报「空的函数名」的反馈 | [#33](https://github.com/miaocell/magpie-doubao-work-auth/issues/33) |
 
 ## 代码贡献（续）
 
