@@ -194,6 +194,32 @@ test('chatAcp 第一次跑完把 sessionId 记进 sessions', async () => {
   }
 })
 
+test('第二轮不再新建会话：同一进程里已打开的会话不能重复 load（#40）', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  let created = 0
+  const originalNew = client.newSession.bind(client)
+  client.newSession = async (...args) => {
+    created += 1
+    return originalNew(...args)
+  }
+  const req = () => new Request('https://www.doubao.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR },
+    body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+  })
+  try {
+    await drain(await chatAcp({ client, sessions, keyOf: (c, m) => `${c}|${m}` }, req()))
+    const events = await drain(await chatAcp({ client, sessions, keyOf: (c, m) => `${c}|${m}` }, req()))
+    assert.ok(events.includes('[DONE]'))
+    assert.equal(created, 1, `两轮只该建一次会话，实际建了 ${created} 次（真实 CLI 会回 busy → 新建 → 上下文丢失）`)
+    assert.equal(sessions.map.get(`${WORKDIR}|acp-x`)?.acpSessionId, 'fake-session-1')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
 test('chatAcp 遇到空消息给 400', async () => {
   const client = makeClient()
   try {

@@ -16,6 +16,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 const mode = process.env.FAKE_ACP_MODE || 'normal'
 let nextServerRequestId = 9000
 const answered = new Map()
+// 本进程建过的会话（真实 CLI 不允许对它们再 load，见 session/load 分支）
+const openedSessions = new Set()
 
 function send(object) {
   stdout.write(JSON.stringify(object) + '\n')
@@ -84,6 +86,7 @@ stdin.on('data', async (chunk) => {
         continue
       }
       const sessionId = 'fake-session-1'
+      openedSessions.add(sessionId)
       send({ jsonrpc: '2.0', id, result: { sessionId, modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Always ask' }] }, configOptions: [] } })
       notify('session/update', {
         sessionId,
@@ -99,6 +102,13 @@ stdin.on('data', async (chunk) => {
         send({ jsonrpc: '2.0', id, error: { code: -32901, message: 'Session not found' } })
         continue
       }
+      // 真实 CLI：本进程里已经打开的会话再 load 会回 busy（实测，
+      // issue #40）——照做，才能测出「不重复 load」。
+      if (openedSessions.has(params.sessionId)) {
+        send({ jsonrpc: '2.0', id, error: { code: -32901, message: 'The session is busy.' } })
+        continue
+      }
+      openedSessions.add(params.sessionId)
       send({ jsonrpc: '2.0', id, result: { modes: { currentModeId: 'default', availableModes: [] }, configOptions: [] } })
       continue
     }

@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **ACP 会话不再每轮新建，上下文保住了（#40）。** 真实的豆包 CLI 不允许对「本进程里已经打开的会话」再 `session/load`，会回 `-32901 The session is busy.`；而插件每轮都会对记住的会话 load 一次，load 失败就被当成「会话已失效」→ 新建会话，豆包那边每轮多一个空会话，上下文全丢。现在 `AcpClient` 记着本进程开着的会话，已打开的直接跳过 load（进程退出/stop 时清空）；不重复建会话。
 - **模型列表取不到时会说清楚原因。** 之前退回基线列表时，magpie 只能显示它的通用猜测（`the plugin couldn't get its vendor's list`），用户看不出是连不上、登录过期还是别的（#37）。现在会把真实原因带上去（比如 `ECONNREFUSED`）。
 - **ACP 长任务不再被空闲超时误杀（#36）。** `initialize` 里声明了 `fs.readTextFile` / `writeTextFile` 能力，但 `requestHandler` 只处理 `session/request_permission`，CLI 发 `fs/read_text_file` 过来只拿到 `null`，就停在那等——而这期间不会有任何 `session/update`，空闲超时就把会话切断，magpie 重试 4 次全一样。现在两个 fs 请求都真读写了；协议层的任何消息（通知、服务端请求、应答）都算「还在动」，会重置空闲计时器。空闲阈值默认从 90 秒提到 3 分钟（真机实测长任务首次输出能到 115 秒，90 秒会被误杀），还能用 `DOUBAO_ACP_IDLE_MS` 再调。
 - **菜单只在 `menuConfV2` 下的页面也能解析出模型（#38）。** 有的账号 `/chat` 的 SSR 里没有 `modeSelectData`，菜单直接挂在 `menuConfV2` 下。`parseSsrModels` 之前只认前者，这类账号永远退回 9 条基线，看不到 MiniMax M4 等在线模型。现在两个入口都扫，`modeSelectData` 优先。顺带跳过 `slugify` 算出空 id 的条目（`auto_tier_fast` / 较快，之前目录里会多一个 id 为 `""` 的模型）。
