@@ -28,7 +28,7 @@
 
 ## 有预览版在找测试
 
-`0.6.0-rc.1` 加了第二条通路：模型 id 带 `acp-` 前缀的那些，走本机的豆包 CLI，**能读写你项目里的文件**——网页那条路的模型跑在服务端沙箱里，碰不到本地。
+`0.6.0-rc.2` 加了第二条通路：模型 id 带 `acp-` 前缀的那些，走本机的豆包 CLI，**能读写你项目里的文件**——网页那条路的模型跑在服务端沙箱里，碰不到本地。
 
 ### 先装豆包 CLI
 
@@ -56,7 +56,7 @@ doubao auth status    # 想确认的话，这条能看出登没登上
 
 这条路我很希望能有人帮忙试，原因是它全靠我自己实测：单轮、多轮、流式、工具调用、跨进程续会话都是我一个人的环境跑出来的，还没遇到第二个人的用法。**你用出问题的概率比我自测发现问题的概率大得多。**
 
-已知的取舍写在 [预览版说明](releases/0.6.0-rc.1.md) 里，主要两条：不支持 function calling（工具由 CLI 自己决定和执行，外层 agent 插不上手）、不支持图片输入。
+已知的取舍写在 [预览版说明](releases/0.6.0-rc.2.md) 里，主要两条：不支持 function calling（工具由 CLI 自己决定和执行，外层 agent 插不上手）、不支持图片输入。
 
 用着有问题、或者觉得哪里别扭，[开个 issue](https://github.com/miaocell/magpie-doubao-work-auth/issues) 就行，把报错和场景贴上来。
 
@@ -272,7 +272,7 @@ POST /alice/ug/campaign/landing/checkin  {"scene":"pc_incentive_task_mvp_v3"}
 
 Linux 支持只在「粘贴 Cookie」这条路上验过。
 
-走网页接口的模型跑在豆包的云端沙箱里：服务端会告诉模型它在 `/home/user/Doubao/chats/<id>`（工作区 `/home/user/.super_doubao/super-doubao-runtime/workspace`），请求体里没有能覆盖这个路径的字段。模型可能因此声称读不到本地文件，甚至编造 `ls` 的结果——要碰本机文件就用 `acp-` 开头的模型（见上面 0.6.0-rc.1 的说明）。
+走网页接口的模型跑在豆包的云端沙箱里：服务端会告诉模型它在 `/home/user/Doubao/chats/<id>`（工作区 `/home/user/.super_doubao/super-doubao-runtime/workspace`），请求体里没有能覆盖这个路径的字段。模型可能因此声称读不到本地文件，甚至编造 `ls` 的结果——要碰本机文件就用 `acp-` 开头的模型（见上面预览版的说明）。
 
 ## 路径
 
