@@ -4,7 +4,7 @@
 
 ## 未发布
 
-- **风控时自动开窗、自动发一句话去过验证。** 之前这个窗口虽然是拿账号 Cookie 开的，但灌 Cookie 那一步调错了函数（`readViaDebugPort` 返回的是 Cookie 数组，不是能发命令的会话），`session?.send` 永远 undefined，10 秒后超时又被静默吞掉——窗口开出来是没登录的页面。现在改用 `attachPage` 真的把 Cookie 灌进去，并自动在聊天输入框打一句话、回车发送（豆包要的「人工验证」就是这么回事）。默认就开窗，要关设 `DOUBAO_VERIFY_WINDOW=off`。发完那句话若弹了滑块 / 点选验证码，整屏截图会落到数据目录 `verify/` 下——那一步得人点。
+- **风控时自动开窗、自动发一句话去过验证。** 之前这个窗口虽然是拿账号 Cookie 开的，但灌 Cookie 那一步调错了函数（`readViaDebugPort` 返回的是 Cookie 数组，不是能发命令的会话），`session?.send` 永远 undefined，10 秒后超时又被静默吞掉——窗口开出来是没登录的页面。现在改用 `attachPage` 真的把 Cookie 灌进去，并自动在聊天输入框打一句话、回车发送（豆包要的「人工验证」就是这么回事）。默认就开窗，要关设 `DOUBAO_VERIFY_WINDOW=off`。发完那句话若弹了滑块 / 点选验证码，整屏截图会落到数据目录 `verify/` 下，日志里还有一行「验证窗口里出现验证码」——**那一步目前自动不了，遇到的话请把截图发到 issue**（我还没见过它长什么样，有截图才能写自动解）。
 - **ACP 会话不再每轮新建，上下文保住了（#40）。** 真实的豆包 CLI 不允许对「本进程里已经打开的会话」再 `session/load`，会回 `-32901 The session is busy.`；而插件每轮都会对记住的会话 load 一次，load 失败就被当成「会话已失效」→ 新建会话，豆包那边每轮多一个空会话，上下文全丢。现在 `AcpClient` 记着本进程开着的会话，已打开的直接跳过 load（进程退出/stop 时清空）；不重复建会话。
 - **模型列表取不到时会说清楚原因。** 之前退回基线列表时，magpie 只能显示它的通用猜测（`the plugin couldn't get its vendor's list`），用户看不出是连不上、登录过期还是别的（#37）。现在会把真实原因带上去（比如 `ECONNREFUSED`）。
 - **ACP 长任务不再被空闲超时误杀（#36）。** `initialize` 里声明了 `fs.readTextFile` / `writeTextFile` 能力，但 `requestHandler` 只处理 `session/request_permission`，CLI 发 `fs/read_text_file` 过来只拿到 `null`，就停在那等——而这期间不会有任何 `session/update`，空闲超时就把会话切断，magpie 重试 4 次全一样。现在两个 fs 请求都真读写了；协议层的任何消息（通知、服务端请求、应答）都算「还在动」，会重置空闲计时器。空闲阈值默认从 90 秒提到 3 分钟（真机实测长任务首次输出能到 115 秒，90 秒会被误杀），还能用 `DOUBAO_ACP_IDLE_MS` 再调。
