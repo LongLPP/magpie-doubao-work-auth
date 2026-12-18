@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **模型列表取不到时会说清楚原因。** 之前退回基线列表时，magpie 只能显示它的通用猜测（`the plugin couldn't get its vendor's list`），用户看不出是连不上、登录过期还是别的（#37）。现在会把真实原因带上去（比如 `ECONNREFUSED`）。
 - **菜单只在 `menuConfV2` 下的页面也能解析出模型（#38）。** 有的账号 `/chat` 的 SSR 里没有 `modeSelectData`，菜单直接挂在 `menuConfV2` 下。`parseSsrModels` 之前只认前者，这类账号永远退回 9 条基线，看不到 MiniMax M4 等在线模型。现在两个入口都扫，`modeSelectData` 优先。顺带跳过 `slugify` 算出空 id 的条目（`auto_tier_fast` / 较快，之前目录里会多一个 id 为 "" 的模型）。
 - **「从客户端读取」不再因为没有 tea cache 而失败（#39）。** 新版客户端（2.40.21）的 tea cache 落在 snappy 压缩块里，裸字节扫描读不到，`webId` 恒为空，导入阶段就报「客户端标识 webId 缺失或无效」。现在 `webId` / `teaUuid` 允许为空，由 `session.ready()` 用 launch 下发的 `web_id` 补齐（粘贴 Cookie 那条路本来就靠这个机制）；`deviceId` 缺失仍报错。
 - **一批模型扩到 1M 上下文（#34 / PR #35）。** 豆包工作网页版已经给 DeepSeek V4.1 Flash / V4 Pro、GLM 5.3 / 5.3 Flash / 5.4、Kimi K3.1 Pro / 高速 / K3、Qwen 4 Max、MiMo V2.6 Flash 的上下文选择器加了 256K / 300K / 1M 三档，默认仍是 256K。插件之前固定按服务端下发的 `total_window_size` 声明（恒 300000），agent 发不到 1M 的会话。现在这些模型对 magpie 声明 `limit.context: 1000000`，并在 `model_config` 里带上网页版同款的 `memory_profile_key: "1m"`；`model_extra_params` 保持服务端下发的形状不变。在线菜单的 `context_length_config` 优先（带 `1m` 才切），拿不到这份列表时才用已知模型表兜底（稳定 id 与 `person-…` key 两套都认）。

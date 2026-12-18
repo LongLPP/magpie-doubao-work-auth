@@ -15,7 +15,7 @@
  *
  * 导出只有这一个函数——入口模块导出的每个函数都会被当成插件调用。
  */
-import { buildProvider, buildModels, magpieModels } from './lib/models.mjs'
+import { buildProvider, buildModels, magpieModels, markFellBack } from './lib/models.mjs'
 import { DesktopSession, FALLBACK_BOT } from './lib/session.mjs'
 import { importDesktop } from './lib/desktop.mjs'
 import { cookiesFromHeader, clientInfoFromCookies } from './lib/cookie-import.mjs'
@@ -376,7 +376,7 @@ export default async function DoubaoPodPlugin(input = {}) {
         } catch (error) {
           log('warn', `获取豆包工作模型失败：${error?.message}`)
           if (error?.signIn) throw error
-          return provider.models
+          return markFellBack(provider.models, `豆包工作的模型列表没取到：${error?.message ?? error}`)
         }
       },
     },
