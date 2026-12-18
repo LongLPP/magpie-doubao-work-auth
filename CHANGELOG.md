@@ -4,7 +4,7 @@
 
 ## 未发布
 
-- **风控时自动开窗、自动发一句话去过验证。** 之前这个窗口虽然是拿账号 Cookie 开的，但灌 Cookie 那一步调错了函数（`readViaDebugPort` 返回的是 Cookie 数组，不是能发命令的会话），`session?.send` 永远 undefined，10 秒后超时又被静默吞掉——窗口开出来是没登录的页面。现在改用 `attachPage` 真的把 Cookie 灌进去，并自动在聊天输入框打一句话、回车发送（豆包要的「人工验证」就是这么回事）。默认就开窗，要关设 `DOUBAO_VERIFY_WINDOW=off`。发完那句话若弹了滑块 / 点选验证码，整屏截图会落到数据目录 `verify/` 下——那一步得人点。
+- **风控时自动开窗、自动发一句话去过验证。** 之前这个窗口虽然是拿账号 Cookie 开的，但灌 Cookie 那一步调错了函数（`readViaDebugPort` 返回的是 Cookie 数组，不是能发命令的会话），`session?.send` 永远 undefined，10 秒后超时又被静默吞掉——窗口开出来是没登录的页面。现在改用 `attachPage` 真的把 Cookie 灌进去，并自动在聊天输入框打一句话、回车发送（豆包要的「人工验证」就是这么回事）。默认就开窗，要关设 `DOUBAO_VERIFY_WINDOW=off`。发完那句话若弹了滑块 / 点选验证码，整屏截图会落到数据目录 `verify/` 下，日志里还有一行「验证窗口里出现验证码」——**那一步目前自动不了，遇到的话请把截图发到 issue**（我还没见过它长什么样，有截图才能写自动解）。
 - **模型列表取不到时会说清楚原因。** 之前退回基线列表时，magpie 只能显示它的通用猜测（`the plugin couldn't get its vendor's list`），用户看不出是连不上、登录过期还是别的（#37）。现在会把真实原因带上去（比如 `ECONNREFUSED`）。
 - **菜单只在 `menuConfV2` 下的页面也能解析出模型（#38）。** 有的账号 `/chat` 的 SSR 里没有 `modeSelectData`，菜单直接挂在 `menuConfV2` 下。`parseSsrModels` 之前只认前者，这类账号永远退回 9 条基线，看不到 MiniMax M4 等在线模型。现在两个入口都扫，`modeSelectData` 优先。顺带跳过 `slugify` 算出空 id 的条目（`auto_tier_fast` / 较快，之前目录里会多一个 id 为 "" 的模型）。
 - **「从客户端读取」不再因为没有 tea cache 而失败（#39）。** 新版客户端（2.40.21）的 tea cache 落在 snappy 压缩块里，裸字节扫描读不到，`webId` 恒为空，导入阶段就报「客户端标识 webId 缺失或无效」。现在 `webId` / `teaUuid` 允许为空，由 `session.ready()` 用 launch 下发的 `web_id` 补齐（粘贴 Cookie 那条路本来就靠这个机制）；`deviceId` 缺失仍报错。
