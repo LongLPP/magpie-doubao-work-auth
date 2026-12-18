@@ -15,7 +15,7 @@
  *
  * 导出只有这一个函数——入口模块导出的每个函数都会被当成插件调用。
  */
-import { buildProvider, buildModels, magpieModels } from './lib/models.mjs'
+import { buildProvider, buildModels, magpieModels, markFellBack } from './lib/models.mjs'
 import { DesktopSession, FALLBACK_BOT } from './lib/session.mjs'
 import { importDesktop } from './lib/desktop.mjs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
@@ -582,12 +582,14 @@ export default async function DoubaoPodPlugin(input = {}) {
       async models(provider, { auth } = {}) {
         if (!auth) return provider.models
         let base = provider.models
+        let fellBackWhy = ''
         try {
           const catalog = await sessionFor(auth).models(undefined, true)
           base = magpieModels(catalog, PROVIDER)
         } catch (error) {
           log('warn', `获取豆包工作模型失败：${error?.message}`)
           if (error?.signIn) throw error
+          fellBackWhy = `豆包工作的模型列表没取到：${error?.message ?? error}`
         }
         // ACP 模型是本地 CLI 的能力，跟账号无关：CLI 没装或没登录就加不上，
         // 但那不该影响网页那条路的模型列表。
@@ -597,7 +599,8 @@ export default async function DoubaoPodPlugin(input = {}) {
         } catch (error) {
           log('warn', `ACP 模型挂载失败：${error?.message}`)
         }
-        return base
+        // 退回基线时把原因带上，magpie 才会显示真原因而不是它自己的通用猜测（#37）
+        return fellBackWhy ? markFellBack(base, fellBackWhy) : base
       },
     },
   }

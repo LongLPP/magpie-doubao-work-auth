@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseModels, fallbackModels, selectModel, magpieModels, readRate, _internal } from '../lib/models.mjs'
+import { parseModels, fallbackModels, selectModel, magpieModels, readRate, markFellBack, _internal } from '../lib/models.mjs'
 
 /** 造一份和网页 SSR 同形的 modeSelectData */
 function menu(models, { modeId = '3', agentMode = 1, defMode = 'office' } = {}) {
@@ -352,4 +352,18 @@ test('模型 id 不随上游 key 的写法变化', () => {
 
   // 表里没有的新模型走兜底，第一次出现是什么就是什么
   assert.equal(_internal.slugify('x', 'person-new-model-x'), 'new-model-x')
+})
+
+test('退回基础列表时带上 magpie 认的记号与原因（#37）', () => {
+  const models = { 'doubao-auto': { name: '自动' } }
+  const out = markFellBack(models, '豆包工作的模型列表没取到：ECONNREFUSED')
+  assert.equal(out, models, '还是原来那个对象，不要换新的')
+  assert.equal(out[Symbol.for('magpie.fellBack')], true)
+  assert.equal(out[Symbol.for('magpie.fellBackWhy')], '豆包工作的模型列表没取到：ECONNREFUSED')
+  // 记号不可枚举，不能把模型表本身弄脏
+  assert.deepEqual(Object.keys(out), ['doubao-auto'])
+
+  // 没有原因时不乱给
+  const plain = markFellBack({ a: 1 }, '')
+  assert.equal(plain[Symbol.for('magpie.fellBackWhy')], undefined)
 })
