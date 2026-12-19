@@ -508,9 +508,8 @@ export default async function DoubaoPodPlugin(input = {}) {
               return chatAcp({
                 client: getAcpClient(),
                 sessions: acpSessions,
-                // 按「工作目录 + 模型」复用会话：同一个目录里连续对话能接着上文的
-                // 上下文（CLI 那边维护），换目录或换模型就另开一个，不会串。
-                keyOf: (cwd, model) => `${cwd}|${model}`,
+                // 会话怎么复用见 lib/acp-chat.mjs 的 acpSessionKey：有客户端会话标识
+                // （x-magpie-session）就按「会话 + 模型」，没有才退回「目录 + 模型」。
               }, request, init)
             }
             return chat(sessionFor(await getAuth()), request, init)

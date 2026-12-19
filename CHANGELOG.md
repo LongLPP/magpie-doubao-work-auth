@@ -2,6 +2,12 @@
 
 只记对使用者有影响的改动，内部重构不写。倒序排列。
 
+## 未发布
+
+- **ACP：按客户端会话分 ACP 会话，不再「同一个目录下所有对话共用一个」。** 之前按「工作目录 + 模型」复用会话：同目录下在 DSH / Claude Code 里切不同的对话，上下文会串到一起（#29）。现在优先用 magpie 转下来的客户端会话标识 `x-magpie-session`（Claude Code、Codex、OpenCode、DSH 都自带）来分；没有这个头时仍退回「目录 + 模型」。
+- **ACP：lastUserText 跳过只有 `<system-reminder>` 的 user 消息。** DSH 会把工作目录、运行时快照、时间等包成一条条 role=user 的 reminder 消息，之前取最后一条 user 文本就把 reminder 当成了用户输入，用户打的话一句没到豆包（#29）。现在从后往前找一个去掉 reminder 后还有字的；同一条里既有提醒又有正文时只留正文。
+- **ACP：DSH 的当前工作目录也能认出来了。** DSH 的 runtime-context 是 `Current working directory: "C:\..."`（JSON 引号串），magpie 解析的几种写法里没有这一种，于是 x-magpie-work-dir 不出现，ACP 的 cwd 退回 magpie 自己的目录（#29 截图里的 `.config\magpie`）。现在 magpie 没给目录头时，插件自己从 messages 的这句里取。
+
 ## 0.6.0-rc.2（2026-12-18）
 
 - **风控时自动开窗、自动发一句话去过验证。** 之前这个窗口虽然是拿账号 Cookie 开的，但灌 Cookie 那一步调错了函数（`readViaDebugPort` 返回的是 Cookie 数组，不是能发命令的会话），`session?.send` 永远 undefined，10 秒后超时又被静默吞掉——窗口开出来是没登录的页面。现在改用 `attachPage` 真的把 Cookie 灌进去，并自动在聊天输入框打一句话、回车发送（豆包要的「人工验证」就是这么回事）。默认就开窗，要关设 `DOUBAO_VERIFY_WINDOW=off`。发完那句话若弹了滑块 / 点选验证码，整屏截图会落到数据目录 `verify/` 下，日志里还有一行「验证窗口里出现验证码」——**那一步目前自动不了，遇到的话请把截图发到 issue**（我还没见过它长什么样，有截图才能写自动解）。

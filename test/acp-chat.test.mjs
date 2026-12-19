@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { AcpClient } from '../lib/acp.mjs'
 import {
   chatAcp, isAcpModel, acpModelId, rawModelId, lastUserText, workDirOf,
+  stripReminders, acpSessionKey, workDirInMessages,
 } from '../lib/acp-chat.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -92,6 +93,51 @@ test('lastUserText 从各种 content 形状里取最后一条 user', () => {
     { role: 'user', content: [{ type: 'text', text: '分块' }, { type: 'text', text: '文本' }] },
   ]), '分块文本')
   assert.equal(lastUserText([{ role: 'assistant', content: '没有 user' }]), '')
+})
+
+test('lastUserText 跳过只有 system-reminder 的 user 消息（#29）', () => {
+  // DSH 会一串 user 消息里塞 reminder，真正用户打的字在它们前面
+  const reminder = '<system-reminder>\nThe following information describes your current session:\n</system-reminder>'
+  assert.equal(lastUserText([
+    { role: 'user', content: '帮我看下这个 bug' },
+    { role: 'user', content: reminder },
+    { role: 'user', content: '<system-reminder>Time sampled…</system-reminder>' },
+  ]), '帮我看下这个 bug', '该落到那条有字的 user 消息')
+
+  // 同一条消息里既有 reminder 又有正文：只留正文
+  assert.equal(lastUserText([
+    { role: 'user', content: `${reminder}\n\n实际的问题` },
+  ]), '实际的问题')
+})
+
+test('lastUserText 里全是 reminder 时返回空（交给上层报错，不是把 reminder 发过去）', () => {
+  assert.equal(lastUserText([
+    { role: 'user', content: '<system-reminder>only</system-reminder>' },
+  ]), '')
+  assert.equal(stripReminders('<system-reminder>x</system-reminder>  yo '), 'yo')
+})
+
+test('acpSessionKey：有 x-magpie-session 就按会话分，没有才按目录+模型', () => {
+  const req = (sid) => new Request('https://x/y', { headers: sid ? { 'x-magpie-session': sid } : {} })
+  const a = acpSessionKey(req('sess-1'), '/dir', 'acp-glm-5-4')
+  const b = acpSessionKey(req('sess-2'), '/dir', 'acp-glm-5-4')
+  assert.notEqual(a, b, '不同会话必须不同键（不然切换对话会串上下文）')
+  assert.equal(a, acpSessionKey(req('sess-1'), '/dir', 'acp-glm-5-4'), '同会话同模型要同键')
+  assert.equal(acpSessionKey(req(''), '/dir', 'acp-glm-5-4'), '/dir|acp-glm-5-4', '没会话头时退回目录+模型')
+})
+
+test('workDirInMessages：DSH 的 Current working directory 引号串能认出路径', () => {
+  const dir = tmpdir()
+  const line = `The following information describes your current session:\n\nCurrent working directory: ${JSON.stringify(dir)}.`
+  assert.equal(workDirInMessages([
+    { role: 'user', content: `<system-reminder>\n${line}\n</system-reminder>` },
+  ]), dir)
+  // 不存在的目录不收（CLI 的 session/new 会校验存在性）
+  assert.equal(workDirInMessages([
+    { role: 'user', content: 'Current working directory: "E:\\\\no-such-dir-zzz-test".' },
+  ]), '')
+  // 没有这句话就不给
+  assert.equal(workDirInMessages([{ role: 'user', content: '你好' }]), '')
 })
 
 test('workDirOf 解 percent-encoded 的路径（magpie 就是这么传的）', () => {
