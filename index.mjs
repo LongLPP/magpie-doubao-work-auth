@@ -177,7 +177,13 @@ async function getAcpClient(cliUid = null) {
  */
 function resolveCliUid(binding) {
   const cliUid = binding?.cliUid
-  if (cliUid !== undefined && cliUid !== null && String(cliUid).trim() !== '') return String(cliUid)
+  if (cliUid !== undefined && cliUid !== null && String(cliUid).trim() !== '') {
+    const uid = String(cliUid).trim()
+    if (!/^[A-Za-z0-9_-]+$/.test(uid)) {
+      throw new ProviderError('豆包 CLI 账号 ID 格式不合法，请重新添加。', 401, 'invalid_binding')
+    }
+    return uid
+  }
   if (binding?.source === 'cli') {
     throw new ProviderError('这个豆包 CLI 账号缺少 cliUid，请重新添加。', 401, 'invalid_binding')
   }
@@ -201,10 +207,15 @@ async function acpModels(cliUid = null, force = false) {
   if (!force && catalog.at && Date.now() - catalog.at < ttl) {
     return catalog.models
   }
+  // models() 会被宿主对每个账号逐个调用。模型清单刷新不能触发串行切号，
+  // 否则会停止正在进行的 ACP 会话并让整轮 listing 超时。只使用已有缓存，
+  // 过期或尚无缓存的非活跃账号留空，真正的 chat 请求再负责切号。
+  if (activeAcpKey !== null && activeAcpKey !== key) return catalog.models
   let probe = acpProbes.get(key)
-  if (!probe) { probe = { sessionId: null, child: null }; acpProbes.set(key, probe) }
   try {
     const client = await getAcpClient(cliUid)
+    probe = acpProbes.get(key)
+    if (!probe) { probe = { sessionId: null, child: null }; acpProbes.set(key, probe) }
     await client.ensureStarted()
     const readModels = (session) => session?.configOptions?.find((option) => option.id === 'model')?.availableModels
       ?? session?.models?.availableModels
@@ -584,13 +595,7 @@ export default async function DoubaoPodPlugin(input = {}) {
               if (!found.hasSession) {
                 return { type: 'failed', error: `豆包 CLI 账号 ${cliUid} 还没登录。先在终端运行 doubao login 扫码，再回来添加。` }
               }
-              try {
-                await importCliAccount(cliUid)
-              } catch (cause) {
-                // 已经在凭据库里也算成功（同一个 uid 再次添加）；真失败照常报。
-                const existing = await listVaultCliAccounts().catch(() => [])
-                if (!existing.some((account) => account.uid === cliUid)) throw cause
-              }
+              await importCliAccount(cliUid, { force: true })
               return {
                 type: 'success',
                 key: JSON.stringify({ version: 1, uid: cliUid, source: 'cli', cliUid, bot: '' }),

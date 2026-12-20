@@ -7,7 +7,6 @@
 - **ACP：按客户端会话分 ACP 会话，不再「同一个目录下所有对话共用一个」。** 之前按「工作目录 + 模型」复用会话：同目录下在 DSH / Claude Code 里切不同的对话，上下文会串到一起（#29）。现在优先用 magpie 转下来的客户端会话标识 `x-magpie-session`（Claude Code、Codex、OpenCode、DSH 都自带）来分；没有这个头时仍退回「目录 + 模型」。
 - **ACP：lastUserText 跳过只有 `<system-reminder>` 的 user 消息。** DSH 会把工作目录、运行时快照、时间等包成一条条 role=user 的 reminder 消息，之前取最后一条 user 文本就把 reminder 当成了用户输入，用户打的话一句没到豆包（#29）。现在从后往前找一个去掉 reminder 后还有字的；同一条里既有提醒又有正文时只留正文。
 - **ACP：DSH 的当前工作目录也能认出来了。** DSH 的 runtime-context 是 `Current working directory: "C:\..."`（JSON 引号串），magpie 解析的几种写法里没有这一种，于是 x-magpie-work-dir 不出现，ACP 的 cwd 退回 magpie 自己的目录（#29 截图里的 `.config\magpie`）。现在 magpie 没给目录头时，插件自己从 messages 的这句里取。
-- **本次 PR 是 rc 延伸版本**：在 `next` 分支上面三处未发布的 #29 修正之上，追加 `0.6.0-rc.3`（ACP 多账号）与 `0.6.0-rc.4`（串行切换），版本号随包推进；不是另起稳定版。
 
 ## 0.6.0-rc.4（2026-12-20）
 

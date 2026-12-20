@@ -301,7 +301,7 @@ test('setActiveCliAccount：rename 失败时清理临时文件，不留半个 ac
   assert.equal((await stat(join(login, 'account'))).isDirectory(), true)
 })
 
-test('snapshotCliLoginDir：整目录备份逐字节一致；返回清单只含路径/大小/hash，不改源目录', async () => {
+test('snapshotCliLoginDir：整目录加密备份；返回清单只含路径/大小/hash，不改源目录', async () => {
   const { login, vault } = await fresh('snapshot')
   await makeLogin(login, { activeUid: UID_A })
   await makeAccount(login, UID_A, { state: 'active' })
@@ -321,11 +321,11 @@ test('snapshotCliLoginDir：整目录备份逐字节一致；返回清单只含�
     assert.equal(f.size, buf.length)
     assert.equal(f.sha256, sha(buf))
   }
-  // 备份目录里就是源目录的逐字节副本（含 account/device/uid 目录）
+  // 备份目录只保存 .enc 文件，源凭据不会以明文出现在快照中
   const copied = await treeOf(snap.dir)
-  assert.deepEqual([...copied.files.keys()].sort(), expectRels)
-  for (const rel of expectRels) assert.equal(sha(copied.files.get(rel)), sha(before.files.get(rel)), rel)
-  assert.ok(copied.files.has('device'))
+  assert.deepEqual([...copied.files.keys()].sort(), expectRels.map((rel) => `${rel}.enc`).sort())
+  for (const rel of copied.files.keys()) assert.equal(rel.endsWith('.enc'), true)
+  assert.equal([...copied.files.values()].some((buf) => buf.includes(Buffer.from('FAKE-SESSION'))), false)
 
   // 顶层 sha256 是清单聚合摘要：可独立复算，同内容重复快照得到同一个值、不同目录
   const manifest = snap.files.map((f) => `${f.sha256}  ${f.rel}\n`).join('')
