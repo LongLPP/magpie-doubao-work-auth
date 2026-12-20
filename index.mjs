@@ -29,7 +29,9 @@ import { normalizeQuota } from './lib/quota.mjs'
 import { ProviderError } from './lib/errors.mjs'
 import { icon } from './lib/icon.mjs'
 import { AcpClient, cliAvailable } from './lib/acp.mjs'
-import { chatAcp, isAcpModel, acpModelId } from './lib/acp-chat.mjs'
+import { chatAcp, isAcpModel, acpModelId, acpSessionKey } from './lib/acp-chat.mjs'
+import { scanCliAccounts, importCliAccount, listVaultCliAccounts } from './lib/cli-vault.mjs'
+import { ensureProfile, envForProfile, profileRootFor } from './lib/acp-profile.mjs'
 
 export const PROVIDER = 'doubao'
 
@@ -38,10 +40,23 @@ export const PROVIDER = 'doubao'
 // 装上豆包 CLI 之后，可以另开一条走 ACP 的路：会话接受 cwd，工具在本机执行。
 // 两条路并存，靠模型 id 前缀区分，互不干扰。
 
-let acpClient = null
-let acpCatalog = { at: 0, models: [] }
 /**
- * 专门用来读模型清单的会话。
+ * 按 CLI 账号隔离的 ACP 状态。key 是 cliUid 字符串；老网页账号（binding 没有
+ * cliUid）用 DEFAULT_ACP_KEY，走 0.6.0-rc.2 的原样行为（不注入 env）。
+ *   - acpClients  : key → Promise<AcpClient>（每 key 只建一次，懒建）
+ *   - acpCatalogs : key → { at, models, error? }
+ *   - acpProbes   : key → { sessionId, child }
+ */
+const DEFAULT_ACP_KEY = '__default__'
+const acpClients = new Map()
+const acpCatalogs = new Map()
+// 豆包 CLI 的 js-service 是每用户会话一份：两个 cliUid 的 client 并存时，
+// 后启动的会连到先启动的 service，实际用旧账号出票（见 INTEGRATION.md §9）。
+// 所以全局只保留一个活跃 client；切号先停掉整棵进程树，再在目标根里重建。
+let activeAcpKey = null
+let acpSwitch = Promise.resolve()
+/**
+ * 专门用来读模型清单的会话（按 cliUid 各一份）。
  *
  * availableModels 只在 session/new（和 session/load）的返回里，没有别的接口
  * 能拿到，所以列模型必须建会话。但每次缓存过期都新建一个、用完不删，会在
@@ -50,8 +65,7 @@ let acpCatalog = { at: 0, models: [] }
  *   - 子进程重启过：用 session/load 把它捞回来（同进程内 load 会报
  *     session_already_open，所以要先比 child）
  */
-let acpProbeSessionId = null
-let acpProbeChild = null
+const acpProbes = new Map()
 const ACP_CATALOG_TTL = 5 * 60 * 1000
 /** 列模型失败后的冷却。比成功时的 TTL 短得多，用户登录完能较快看到模型。 */
 const ACP_FAIL_TTL = 30 * 1000
@@ -75,37 +89,99 @@ function sliceLines(content, line, limit) {
   return lines.slice(from, to).join('\n')
 }
 
-/** 懒创建。CLI 没装就不该走到这里（模型列表里不会出现 ACP 模型）。 */
-function getAcpClient() {
-  if (!acpClient) {
-    acpClient = new AcpClient({
-      // 授权策略：批准。ACP 的工具读文件不需要授权，写文件和跑命令才会问。
-      // 想改成「先问用户」的话，这里换成 denyPermission() 并自己接管审批。
-      requestHandler: async (method, params) => {
-        if (method === 'session/request_permission') {
-          return { outcome: { outcome: 'selected', optionId: 'allow_once' } }
-        }
-        // initialize 里我们声明了 fs.readTextFile / writeTextFile 能力，CLI 真会
-        // 发这两个请求过来。以前这里一律回 null，CLI 拿到 null 就停在那儿等，
-        // 什么都不推——chat 层 90 秒后判空闲超时切断（issue #36）。
-        if (method === 'fs/read_text_file') {
-          const path = String(params?.path ?? '')
-          if (!path) throw new Error('fs/read_text_file 没带 path。')
-          const content = await readFile(path, 'utf8')
-          return { content: sliceLines(content, params?.line, params?.limit) }
-        }
-        if (method === 'fs/write_text_file') {
-          const path = String(params?.path ?? '')
-          if (!path) throw new Error('fs/write_text_file 没带 path。')
-          await mkdir(dirname(path), { recursive: true })
-          await writeFile(path, String(params?.content ?? ''), 'utf8')
-          return null
-        }
-        return undefined
-      },
-    })
+/** AcpClient 共用的请求处理：授权策略 + fs 读写。语义与 0.6.0-rc.2 完全一致。 */
+async function acpRequestHandler(method, params) {
+  // 授权策略：批准。ACP 的工具读文件不需要授权，写文件和跑命令才会问。
+  // 想改成「先问用户」的话，这里换成 denyPermission() 并自己接管审批。
+  if (method === 'session/request_permission') {
+    return { outcome: { outcome: 'selected', optionId: 'allow_once' } }
   }
-  return acpClient
+  // initialize 里我们声明了 fs.readTextFile / writeTextFile 能力，CLI 真会
+  // 发这两个请求过来。以前这里一律回 null，CLI 拿到 null 就停在那儿等，
+  // 什么都不推——chat 层 90 秒后判空闲超时切断（issue #36）。
+  if (method === 'fs/read_text_file') {
+    const path = String(params?.path ?? '')
+    if (!path) throw new Error('fs/read_text_file 没带 path。')
+    const content = await readFile(path, 'utf8')
+    return { content: sliceLines(content, params?.line, params?.limit) }
+  }
+  if (method === 'fs/write_text_file') {
+    const path = String(params?.path ?? '')
+    if (!path) throw new Error('fs/write_text_file 没带 path。')
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, String(params?.content ?? ''), 'utf8')
+    return null
+  }
+  return undefined
+}
+
+/**
+ * 取当前账号的 AcpClient；换账号时串行切换。
+ *
+ * cliUid === null 是老网页账号的老路：不传 env/dataRoot，子进程原样继承父进程
+ * 环境，读系统默认的 %LOCALAPPDATA%\doubao_cli 登录态 —— 与 0.6.0-rc.2 一致。
+ * 有 cliUid 先 ensureProfile（建隔离根、必要时从 cli-vault 恢复），再注入 env。
+ *
+ * 全局只允许一个活跃 client。切号时 stopTree() 杀掉整棵进程树（含共享 service），
+ * 等旧进程 exit 落地后再起新 client，避免新 client 连到旧 service 用错账号。
+ * acpSwitch 把并发切换串成一条链：同一时刻只会有一个切换在跑。
+ */
+async function getAcpClient(cliUid = null) {
+  const key = cliUid ?? DEFAULT_ACP_KEY
+  const hit = acpClients.get(key)
+  if (hit && activeAcpKey === key) return hit
+
+  const run = acpSwitch.then(async () => {
+    if (activeAcpKey === key && acpClients.has(key)) return acpClients.get(key)
+    const oldKey = activeAcpKey
+    const old = oldKey === null ? null : acpClients.get(oldKey)
+    if (old) {
+      try { await (await old).stopTree() } catch { /* 旧进程已经没了 */ }
+      acpClients.clear()
+      acpProbes.clear()
+      activeAcpKey = null
+    }
+    let pending
+    if (cliUid == null) {
+      pending = Promise.resolve(new AcpClient({ requestHandler: acpRequestHandler }))
+    } else {
+      pending = (async () => {
+        await ensureProfile(cliUid)
+        return new AcpClient({
+          env: envForProfile(cliUid),
+          dataRoot: profileRootFor(cliUid),
+          requestHandler: acpRequestHandler,
+        })
+      })()
+    }
+    acpClients.set(key, pending)
+    activeAcpKey = key
+    // 建失败（比如 ensureProfile 抛错）把票删掉，下一次还能重试。
+    pending.catch(() => {
+      if (acpClients.get(key) === pending) {
+        acpClients.delete(key)
+        if (activeAcpKey === key) activeAcpKey = null
+      }
+    })
+    return pending
+  })
+  acpSwitch = run.catch(() => {})
+  return run
+}
+
+/**
+ * binding（auth.key 的解析结果）→ 走哪个 CLI 账号。
+ *   - binding.cliUid 有值 → 该 cliUid（字符串）
+ *   - source === 'cli' 却没有 cliUid → 401 invalid_binding（CLI 账号没有别的身份）
+ *   - 其它（老网页账号）→ null = 默认 CLI 账号，保持 0.6.0-rc.2 行为
+ */
+function resolveCliUid(binding) {
+  const cliUid = binding?.cliUid
+  if (cliUid !== undefined && cliUid !== null && String(cliUid).trim() !== '') return String(cliUid)
+  if (binding?.source === 'cli') {
+    throw new ProviderError('这个豆包 CLI 账号缺少 cliUid，请重新添加。', 401, 'invalid_binding')
+  }
+  return null
 }
 
 /**
@@ -114,53 +190,57 @@ function getAcpClient() {
  * 要起一次 CLI 并建一个会话才拿得到（availableModels 在 session/new 的返回里），
  * 所以缓存 5 分钟。CLI 没装就直接返回空，整条路不出现。
  */
-async function acpModels(force = false) {
+async function acpModels(cliUid = null, force = false) {
   if (!cliAvailable()) return []
+  const key = cliUid ?? DEFAULT_ACP_KEY
+  const catalog = acpCatalogs.get(key) ?? { at: 0, models: [] }
   // 成功时缓存 5 分钟；失败时只冷却 30 秒。
   // 失败最常见的原因是「CLI 没登录」，这时候每次刷新模型都去起一次进程
   // （实测 2.3 秒）太浪费；但也不能缓存太久，用户登录完该很快看到模型。
-  const ttl = acpCatalog.error ? ACP_FAIL_TTL : ACP_CATALOG_TTL
-  if (!force && acpCatalog.at && Date.now() - acpCatalog.at < ttl) {
-    return acpCatalog.models
+  const ttl = catalog.error ? ACP_FAIL_TTL : ACP_CATALOG_TTL
+  if (!force && catalog.at && Date.now() - catalog.at < ttl) {
+    return catalog.models
   }
+  let probe = acpProbes.get(key)
+  if (!probe) { probe = { sessionId: null, child: null }; acpProbes.set(key, probe) }
   try {
-    const client = getAcpClient()
+    const client = await getAcpClient(cliUid)
     await client.ensureStarted()
     const readModels = (session) => session?.configOptions?.find((option) => option.id === 'model')?.availableModels
       ?? session?.models?.availableModels
       ?? []
 
     // 同一个子进程里还留着探测会话：模型列表不会变，直接用缓存，一个请求都不用发。
-    if (acpProbeSessionId && acpProbeChild === client.child && acpCatalog.models.length) {
-      acpCatalog = { ...acpCatalog, at: Date.now() }
-      return acpCatalog.models
+    if (probe.sessionId && probe.child === client.child && catalog.models.length) {
+      acpCatalogs.set(key, { ...catalog, at: Date.now() })
+      return catalog.models
     }
 
     let models = []
     // 子进程换过了（重启、空闲回收）：先试着把上次那个会话 load 回来，
     // load 的返回里也有 configOptions，能拿到同样的模型清单，不必新建。
-    if (acpProbeSessionId) {
+    if (probe.sessionId) {
       try {
-        const loaded = await client.loadSession(acpProbeSessionId, process.cwd())
+        const loaded = await client.loadSession(probe.sessionId, process.cwd())
         models = readModels(loaded)
-        if (models.length) acpProbeChild = client.child
+        if (models.length) probe.child = client.child
       } catch {
-        acpProbeSessionId = null
+        probe.sessionId = null
       }
     }
     if (!models.length) {
       const session = await client.newSession(process.cwd())
-      acpProbeSessionId = session?.sessionId ?? null
-      acpProbeChild = client.child
+      probe.sessionId = session?.sessionId ?? null
+      probe.child = client.child
       models = readModels(session)
     }
-    acpCatalog = { at: Date.now(), models }
+    acpCatalogs.set(key, { at: Date.now(), models })
     return models
   } catch (error) {
     // 这里在模块顶层，拿不到插件内部的 log。错误留在缓存里，
     // 由插件内部需要时读取；不打印是因为 ACP 未登录时每次列模型都会走到这。
-    acpCatalog = { at: Date.now(), models: acpCatalog.models, error: String(error?.message || error) }
-    return acpCatalog.models
+    acpCatalogs.set(key, { at: Date.now(), models: catalog.models, error: String(error?.message || error) })
+    return catalog.models
   }
 }
 
@@ -474,6 +554,54 @@ export default async function DoubaoPodPlugin(input = {}) {
             }
           },
         },
+
+        // ③ 从本机豆包 CLI 账号添加 —— 绑一个已 doubao login 的 CLI 账号，不碰网页 Cookie。
+        //    它的 ACP 请求按 key 里的 cliUid 路由到该账号自己的隔离数据根（resolveCliUid）。
+        {
+          type: 'api',
+          keyless: true,
+          label: '从本机豆包 CLI 账号添加（需已 doubao login）',
+          placeholder: '本机已登录的豆包 CLI 账号',
+          prompts: [{
+            type: 'text',
+            key: 'cliUid',
+            message: '豆包 CLI 账号的用户 ID',
+            placeholder: '先运行 doubao auth status 查看用户 ID',
+            required: true,
+            validate: (value) => /^[A-Za-z0-9_-]+$/.test(String(value ?? '').trim())
+              ? undefined
+              : '用户 ID 只能由字母、数字、下划线、连字符组成。',
+          }],
+
+          async authorize(inputs) {
+            const cliUid = String(inputs?.cliUid ?? '').trim()
+            try {
+              const scan = await scanCliAccounts()
+              const found = scan.accounts.find((account) => account.uid === cliUid)
+              if (!found) {
+                return { type: 'failed', error: `本机豆包 CLI 没找到账号 ${cliUid}。先运行 doubao auth status 确认用户 ID。` }
+              }
+              if (!found.hasSession) {
+                return { type: 'failed', error: `豆包 CLI 账号 ${cliUid} 还没登录。先在终端运行 doubao login 扫码，再回来添加。` }
+              }
+              try {
+                await importCliAccount(cliUid)
+              } catch (cause) {
+                // 已经在凭据库里也算成功（同一个 uid 再次添加）；真失败照常报。
+                const existing = await listVaultCliAccounts().catch(() => [])
+                if (!existing.some((account) => account.uid === cliUid)) throw cause
+              }
+              return {
+                type: 'success',
+                key: JSON.stringify({ version: 1, uid: cliUid, source: 'cli', cliUid, bot: '' }),
+                accountId: String(cliUid),
+                metadata: { email: `CLI 账号 ${cliUid}`, uid: cliUid, source: 'cli' },
+              }
+            } catch (error) {
+              return { type: 'failed', error: String(error?.message || error).slice(0, 480) }
+            }
+          },
+        },
       // 哪条入口在这台机器上能用，就在列表里留哪条，剩下的直接不显示，
       // 免得点进去才发现不行。
       //   Linux   —— 浏览器（CDP）和客户端（DPAPI）都走不通，只留粘贴 Cookie
@@ -505,11 +633,15 @@ export default async function DoubaoPodPlugin(input = {}) {
             let peeked
             try { peeked = await request.clone().json() } catch { peeked = undefined }
             if (isAcpModel(peeked?.model)) {
+              const binding = bindingOf(await getAuth())
+              const cliUid = resolveCliUid(binding)
               return chatAcp({
-                client: getAcpClient(),
+                client: await getAcpClient(cliUid),
                 sessions: acpSessions,
                 // 会话怎么复用见 lib/acp-chat.mjs 的 acpSessionKey：有客户端会话标识
                 // （x-magpie-session）就按「会话 + 模型」，没有才退回「目录 + 模型」。
+                // 外层再按 cliUid 分桶：sessionId 在 CLI 那边，不能跨账号复用。
+                keyOf: (cwd, model) => `${cliUid ?? 'default'}|${acpSessionKey(request, cwd, model)}`,
               }, request, init)
             }
             return chat(sessionFor(await getAuth()), request, init)
@@ -580,6 +712,19 @@ export default async function DoubaoPodPlugin(input = {}) {
       id: PROVIDER,
       async models(provider, { auth } = {}) {
         if (!auth) return provider.models
+        const binding = bindingOf(auth)
+        // source === 'cli' 的账号只有 CLI 登录态，没有网页 Cookie：不能走 sessionFor
+        // （那会去读网页凭据）。它只有该 cliUid 自己的 ACP 模型：ACP 没装/没登录
+        // 就是 {}，不回退网页基线。
+        if (binding.source === 'cli') {
+          const cliUid = resolveCliUid(binding)
+          try {
+            return acpMagpieModels(await acpModels(cliUid))
+          } catch (error) {
+            log('warn', `ACP 模型挂载失败：${error?.message}`)
+            return {}
+          }
+        }
         let base = provider.models
         let fellBackWhy = ''
         try {
@@ -593,7 +738,7 @@ export default async function DoubaoPodPlugin(input = {}) {
         // ACP 模型是本地 CLI 的能力，跟账号无关：CLI 没装或没登录就加不上，
         // 但那不该影响网页那条路的模型列表。
         try {
-          const acpList = await acpModels()
+          const acpList = await acpModels(resolveCliUid(binding))
           if (acpList.length) Object.assign(base, acpMagpieModels(acpList))
         } catch (error) {
           log('warn', `ACP 模型挂载失败：${error?.message}`)
@@ -605,4 +750,25 @@ export default async function DoubaoPodPlugin(input = {}) {
   }
 }
 
-export const _internal = { PROVIDER, FALLBACK_BOT, listAccounts, loadAccount, removeAccount }
+export const _internal = {
+  PROVIDER,
+  FALLBACK_BOT,
+  listAccounts,
+  loadAccount,
+  removeAccount,
+  // 路由纯函数与按账号的 ACP 状态（测试用；不改默认导出的插件形状）。
+  resolveCliUid,
+  getAcpClient,
+  acpModels,
+  acpClients,
+  acpCatalogs,
+  acpProbes,
+  getActiveAcpKey: () => activeAcpKey,
+  resetAcpState: () => {
+    acpClients.clear()
+    acpCatalogs.clear()
+    acpProbes.clear()
+    activeAcpKey = null
+    acpSwitch = Promise.resolve()
+  },
+}
