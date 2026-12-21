@@ -8,6 +8,9 @@
 - **ACP：按客户端会话分 ACP 会话，不再「同一个目录下所有对话共用一个」。** 之前按「工作目录 + 模型」复用会话：同目录下在 DSH / Claude Code 里切不同的对话，上下文会串到一起（#29）。现在优先用 magpie 转下来的客户端会话标识 `x-magpie-session`（Claude Code、Codex、OpenCode、DSH 都自带）来分；没有这个头时仍退回「目录 + 模型」。
 - **ACP：lastUserText 跳过只有 `<system-reminder>` 的 user 消息。** DSH 会把工作目录、运行时快照、时间等包成一条条 role=user 的 reminder 消息，之前取最后一条 user 文本就把 reminder 当成了用户输入，用户打的话一句没到豆包（#29）。现在从后往前找一个去掉 reminder 后还有字的；同一条里既有提醒又有正文时只留正文。
 - **ACP：DSH 的当前工作目录也能认出来了。** DSH 的 runtime-context 是 `Current working directory: "C:\..."`（JSON 引号串），magpie 解析的几种写法里没有这一种，于是 x-magpie-work-dir 不出现，ACP 的 cwd 退回 magpie 自己的目录（#29 截图里的 `.config\magpie`）。现在 magpie 没给目录头时，插件自己从 messages 的这句里取。
+- **ACP：模型真的能切了（#48）。** 之前 `acp-*` 只拿来算会话键，从没把模型传给 CLI：不管选哪个 `acp-*`，会话都跑在 CLI 的默认模型上。现在每轮 prompt 前用 `session/set_model` 切到请求的模型；CLI 里没有的模型名直接 400 `acp_unknown_model`。`reasoning_effort`（或 `x-magpie-effort` 头）经 `session/set_config_option('effort')` 设档（low/medium/high/xhigh/max），模型不支持时报 400 `acp_invalid_effort`；`acp-` 模型声明 `reasoning: true` 并给出 variants，`agent_thought_chunk` 转成 `reasoning_content` 下发，正文不掺思考。
+- **ACP：会话可以新建、切换、查看了（#48）。** `x-magpie-session` 写 `new` 强制新建、`acp:<sessionId>` 切到已有会话（不存在报 404 `acp_session_not_found`）、`acp:list` 列当前工作目录的会话；响应头 `x-doubao-session` 和流末的 `doubao_session_id` 回传本轮用的豆包会话 id。
+- **风控验证窗口过完验证会自己关了，临时 profile 不再残留（#47）。** 窗口开着时每 30 秒用 `probeChallenge` 探一次（自带 30 秒节流），服务端放行（或冷却时间到）就 `closeVerifyWindow`：kill 进程树 + 删临时目录。窗口被手动关掉时也清 `doubao-login-*`、从「开着」表里摘掉；插件启动时顺手清掉超过 1 小时的过期残留。headless 没动——豆包风控认不认无头浏览器还没实测。
 
 ## 0.6.0-rc.4（2026-12-20）
 

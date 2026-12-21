@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { AcpClient } from '../lib/acp.mjs'
 import {
   chatAcp, isAcpModel, acpModelId, rawModelId, lastUserText, workDirOf,
-  stripReminders, acpSessionKey, workDirInMessages,
+  stripReminders, acpSessionKey, workDirInMessages, sessionControlOf, normalizeEffort,
 } from '../lib/acp-chat.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -319,6 +319,216 @@ test('chatAcp 的请求体不是 JSON 时给 400', async () => {
       }),
     )
     assert.equal(response.status, 400)
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('sessionControlOf 解析 x-magpie-session 的三种控制写法，其余当调用方会话标识', () => {
+  const req = (sid) => new Request('https://x/y', { headers: sid ? { 'x-magpie-session': sid } : {} })
+  assert.deepEqual(sessionControlOf(req('')), { kind: 'auto', caller: '' })
+  assert.deepEqual(sessionControlOf(req('zcode-A')), { kind: 'auto', caller: 'zcode-A' })
+  assert.deepEqual(sessionControlOf(req('new')), { kind: 'new', caller: '' })
+  assert.deepEqual(sessionControlOf(req('acp:list')), { kind: 'list', caller: '' })
+  assert.deepEqual(sessionControlOf(req('acp:fake-session-old')), { kind: 'load', caller: '', sessionId: 'fake-session-old' })
+  // acp: 后面不像 id 的当普通调用方标识
+  assert.deepEqual(sessionControlOf(req('acp:a b')), { kind: 'auto', caller: '' })
+})
+
+test('normalizeEffort：名字和 OpenAI 数字档位都认，auto/空不指定', () => {
+  assert.equal(normalizeEffort('high'), 'high')
+  assert.equal(normalizeEffort('HIGH'), 'high')
+  assert.equal(normalizeEffort('xhigh'), 'xhigh')
+  assert.equal(normalizeEffort(4), 'medium')
+  assert.equal(normalizeEffort('6'), 'xhigh')
+  assert.equal(normalizeEffort('auto'), undefined)
+  assert.equal(normalizeEffort(''), undefined)
+  assert.equal(normalizeEffort(undefined), undefined)
+  assert.equal(normalizeEffort('turbo'), undefined)
+})
+
+test('请求的 acp 模型会被切换到 CLI 会话上（不再永远跑默认 DeepSeek）', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  try {
+    const response = await chatAcp(
+      { client, sessions, keyOf: (cwd, model) => `${cwd}|${model}` },
+      new Request('https://www.doubao.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR },
+        body: JSON.stringify({
+          model: 'acp-kimi-k3-1-pro',
+          messages: [{ role: 'user', content: '你好' }],
+        }),
+      }),
+    )
+    assert.equal(response.status, 200)
+    await drain(response)
+    assert.ok(client.modelsForSession('fake-session-1').some((m) => m.modelId === 'person-kimi-k3-1-pro'), '会话应记住了可选模型')
+    assert.equal(sessions.map.get(`${WORKDIR}|acp-kimi-k3-1-pro`)?.acpSessionId, 'fake-session-1')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('思考强度会通过 session/set_config_option 设到会话上', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  try {
+    const response = await chatAcp(
+      { client, sessions, keyOf: () => 'k' },
+      new Request('https://www.doubao.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR, 'x-magpie-effort': 'max' },
+        body: JSON.stringify({
+          model: 'acp-kimi-k3-1-pro',
+          messages: [{ role: 'user', content: '你好' }],
+        }),
+      }),
+    )
+    assert.equal(response.status, 200)
+    const events = await drain(response)
+    assert.ok(!events.some((e) => e?.error), `不该有错误帧：${JSON.stringify(events.find((e) => e?.error))}`)
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('不存在的模型名会明确报错，而不是悄悄跑默认模型', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  try {
+    const response = await chatAcp(
+      { client, sessions, keyOf: () => 'k' },
+      new Request('https://www.doubao.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR },
+        body: JSON.stringify({ model: 'acp-no-such-model', messages: [{ role: 'user', content: '你好' }] }),
+      }),
+    )
+    assert.equal(response.status, 400)
+    const body = await response.json()
+    assert.equal(body.error.code, 'acp_unknown_model')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('agent_thought_chunk 会作为 reasoning_content 透传，正文不掺思考', async () => {
+  const client = makeClient('thought')
+  const sessions = makeSessions()
+  try {
+    const response = await chatAcp(
+      { client, sessions, keyOf: () => 'k' },
+      new Request('https://www.doubao.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR },
+        body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+      }),
+    )
+    const events = await drain(response)
+    const reasoning = events
+      .filter((e) => e !== '[DONE]')
+      .map((e) => e?.choices?.[0]?.delta?.reasoning_content ?? '')
+      .join('')
+    const content = events
+      .filter((e) => e !== '[DONE]')
+      .map((e) => e?.choices?.[0]?.delta?.content ?? '')
+      .join('')
+    assert.equal(reasoning, '想一下', '思考内容应走 reasoning_content')
+    assert.equal(content, '你好', '正文里不该掺思考')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('同一主会话复用同一豆包会话；不同主会话各自一个', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  const req = (sid) => new Request('https://www.doubao.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR, 'x-magpie-session': sid },
+    body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+  })
+  try {
+    await drain(await chatAcp({ client, sessions, keyOf: (c, m, ctl) => `${c}|${m}|${ctl.caller}` }, req('zcode-A')))
+    await drain(await chatAcp({ client, sessions, keyOf: (c, m, ctl) => `${c}|${m}|${ctl.caller}` }, req('zcode-B')))
+    await drain(await chatAcp({ client, sessions, keyOf: (c, m, ctl) => `${c}|${m}|${ctl.caller}` }, req('zcode-A')))
+    assert.equal(sessions.map.get(`${WORKDIR}|acp-x|zcode-A`)?.acpSessionId, 'fake-session-1')
+    assert.equal(sessions.map.get(`${WORKDIR}|acp-x|zcode-B`)?.acpSessionId, 'fake-session-2')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('x-magpie-session=new 强制新建并回传新会话 id', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  const req = (sid) => new Request('https://www.doubao.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR, 'x-magpie-session': sid },
+    body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+  })
+  try {
+    const r1 = await chatAcp({ client, sessions, keyOf: () => 'k' }, req('zcode-A'))
+    await drain(r1)
+    assert.equal(r1.headers.get('x-doubao-session'), 'fake-session-1')
+    const r2 = await chatAcp({ client, sessions, keyOf: () => 'k' }, req('new'))
+    await drain(r2)
+    assert.equal(r2.headers.get('x-doubao-session'), 'fake-session-2', 'new 应建一个新会话')
+    assert.equal(sessions.map.get('k')?.acpSessionId, 'fake-session-2', '键下记录应切到新会话')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('x-magpie-session=acp:<id> 切到已有会话；不存在时报 404', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  const req = (sid) => new Request('https://www.doubao.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR, 'x-magpie-session': sid },
+    body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+  })
+  try {
+    const r1 = await chatAcp({ client, sessions, keyOf: () => 'k' }, req('acp:fake-session-old'))
+    await drain(r1)
+    assert.equal(r1.headers.get('x-doubao-session'), 'fake-session-old')
+    assert.equal(sessions.map.get('k')?.acpSessionId, 'fake-session-old')
+
+    const bad = await chatAcp({ client, sessions, keyOf: () => 'k' }, req('acp:no-such-session'))
+    assert.equal(bad.status, 404)
+    const body = await bad.json()
+    assert.equal(body.error.code, 'acp_session_not_found')
+  } finally {
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+})
+
+test('x-magpie-session=acp:list 列出当前工作目录的会话', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  const req = new Request('https://www.doubao.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR, 'x-magpie-session': 'acp:list' },
+    body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+  })
+  try {
+    const r = await chatAcp({ client, sessions, keyOf: () => 'k' }, req)
+    assert.equal(r.status, 200)
+    const events = await drain(r)
+    const first = events.find((e) => e?.doubao_sessions)
+    assert.ok(Array.isArray(first?.doubao_sessions), '应返回 doubao_sessions 列表')
+    const text = events.filter((e) => e !== '[DONE]').map((e) => e?.choices?.[0]?.delta?.content ?? '').join('')
+    assert.ok(text.includes('fake-session'), '文本内容应列出会话')
   } finally {
     client.stop()
     delete process.env.FAKE_ACP_MODE

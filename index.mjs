@@ -287,8 +287,8 @@ function acpMagpieModels(models) {
       limit: { context: 256_000, output: 0 },
       capabilities: {
         temperature: false,
-        reasoning: false,
-        // ACP 的分析过程由 CLI 自己管，不走我们的推理档
+        // ACP 会话可用 session/set_config_option('effort') 调思考强度
+        reasoning: true,
         attachment: false,
         // 工具由豆包 CLI 在本机执行，外层 agent 不能给它选工具或传参，
         // 所以这里如实声明 false —— 假装支持会让下游陷入死循环（见 lib/acp-chat.mjs 头注）。
@@ -298,7 +298,14 @@ function acpMagpieModels(models) {
         interleaved: false,
       },
       release_date: '',
-      variants: {},
+      // CLI 的 effort 枚举：none/minimal/low/medium/high/xhigh/max
+      variants: {
+        low: { reasoningEffort: 'low' },
+        medium: { reasoningEffort: 'medium' },
+        high: { reasoningEffort: 'high' },
+        xhigh: { reasoningEffort: 'xhigh' },
+        max: { reasoningEffort: 'max' },
+      },
     }]
   }))
 }
@@ -662,7 +669,7 @@ export default async function DoubaoPodPlugin(input = {}) {
                 // 会话怎么复用见 lib/acp-chat.mjs 的 acpSessionKey：有客户端会话标识
                 // （x-magpie-session）就按「会话 + 模型」，没有才退回「目录 + 模型」。
                 // 外层再按 cliUid 分桶：sessionId 在 CLI 那边，不能跨账号复用。
-                keyOf: (cwd, model) => `${cliUid ?? 'default'}|${acpSessionKey(request, cwd, model)}`,
+                keyOf: (cwd, model, control) => `${cliUid ?? 'default'}|${acpSessionKey(request, cwd, model, control)}`,
               }, request, init)
             }
             return chat(sessionFor(await getAuth()), request, init)

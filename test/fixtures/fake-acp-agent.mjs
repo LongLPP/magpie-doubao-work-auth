@@ -18,6 +18,28 @@ let nextServerRequestId = 9000
 const answered = new Map()
 // 本进程建过的会话（真实 CLI 不允许对它们再 load，见 session/load 分支）
 const openedSessions = new Set()
+// 会话当前状态：CLI 的会话会记住模型与思考强度
+const sessions = new Map()
+// 已存在的历史会话（不在本进程打开过，可被 session/load 切入）
+sessions.set('fake-session-old', { model: 'person-kimi-k3-1-pro', effort: 'high', cwd: '', title: '旧会话', updatedAt: '2026-12-20T10:00:00.000Z' })
+const SESSION_MODELS = [
+  { modelId: 'person-deepseek-v4-flash', name: 'DeepSeek V4.1 Flash' },
+  { modelId: 'person-kimi-k3-1-pro', name: 'Kimi K3.1 Pro' },
+  { modelId: 'person-qwen4-max', name: 'Qwen 4 Max' },
+  // 旧测试里用 acp-x 当占位模型名；补一条原生条目让它也能被切过去
+  { modelId: 'person-x', name: 'X' },
+]
+sessions.set('fake-session-1', { model: 'person-deepseek-v4-flash', effort: 'high', cwd: '', title: '第一个会话', updatedAt: '2026-12-21T06:00:00.000Z' })
+// 新建会话的序号：第一次是 fake-session-1（既有测试依赖），之后递增
+let newSessionSeq = 0
+
+/** 会话 → 给 session/new、session/load 的 configOptions（模型清单与当前档位） */
+function configOptionsOf(session) {
+  return [
+    { id: 'model', type: 'select', currentValue: session?.model ?? 'person-deepseek-v4-flash', availableModels: SESSION_MODELS },
+    { id: 'effort', type: 'select', currentValue: session?.effort ?? 'high' },
+  ]
+}
 
 function send(object) {
   stdout.write(JSON.stringify(object) + '\n')
@@ -85,9 +107,20 @@ stdin.on('data', async (chunk) => {
         send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Authentication required: Run doubao login in a terminal and reconnect.' } })
         continue
       }
-      const sessionId = 'fake-session-1'
+      newSessionSeq += 1
+      const sessionId = `fake-session-${newSessionSeq}`
       openedSessions.add(sessionId)
-      send({ jsonrpc: '2.0', id, result: { sessionId, modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Always ask' }] }, configOptions: [] } })
+      if (!sessions.has(sessionId)) {
+        sessions.set(sessionId, { model: 'person-deepseek-v4-flash', effort: 'high', cwd: params?.cwd ?? '', title: `新会话 ${newSessionSeq}`, updatedAt: new Date().toISOString() })
+      }
+      send({
+        jsonrpc: '2.0', id,
+        result: {
+          sessionId,
+          modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Always ask' }] },
+          configOptions: configOptionsOf(sessions.get(sessionId)),
+        },
+      })
       notify('session/update', {
         sessionId,
         update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'init', description: 'x' }] },
@@ -98,7 +131,7 @@ stdin.on('data', async (chunk) => {
     if (method === 'session/load') {
       // 只有存在过的会话才能 load 回来。真实 CLI 对不存在的 id 会报错，
       // 假 agent 也得照做，否则测不出「旧会话失效就新建」这条路径。
-      if (params?.sessionId !== 'fake-session-1') {
+      if (!sessions.has(params?.sessionId)) {
         send({ jsonrpc: '2.0', id, error: { code: -32901, message: 'Session not found' } })
         continue
       }
@@ -109,7 +142,22 @@ stdin.on('data', async (chunk) => {
         continue
       }
       openedSessions.add(params.sessionId)
-      send({ jsonrpc: '2.0', id, result: { modes: { currentModeId: 'default', availableModes: [] }, configOptions: [] } })
+      send({
+        jsonrpc: '2.0', id,
+        result: {
+          modes: { currentModeId: 'default', availableModes: [] },
+          configOptions: configOptionsOf(sessions.get(params.sessionId)),
+        },
+      })
+      continue
+    }
+
+    if (method === 'session/list') {
+      const cwd = params?.cwd
+      const list = [...sessions.entries()]
+        .filter(([, s]) => !cwd || !s.cwd || s.cwd === cwd)
+        .map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, title: s.title, updatedAt: s.updatedAt }))
+      send({ jsonrpc: '2.0', id, result: { sessions: list } })
       continue
     }
 
@@ -239,6 +287,14 @@ stdin.on('data', async (chunk) => {
         continue
       }
 
+      // thought 模式：先吐思考片段，再吐正文
+      if (mode === 'thought') {
+        notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '想一下' } },
+        })
+      }
+
       // 普通回复：分两块推，验证流式
       for (const piece of ['你', '好']) {
         notify('session/update', {
@@ -252,6 +308,40 @@ stdin.on('data', async (chunk) => {
 
     if (method === 'session/set_mode') {
       send({ jsonrpc: '2.0', id, result: {} })
+      continue
+    }
+
+    if (method === 'session/set_model') {
+      const session = sessions.get(params?.sessionId)
+      if (!session) {
+        send({ jsonrpc: '2.0', id, error: { code: -32901, message: 'Session not found' } })
+        continue
+      }
+      if (!SESSION_MODELS.some((model) => model.modelId === params.modelId)) {
+        send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown model.' } })
+        continue
+      }
+      session.model = params.modelId
+      send({ jsonrpc: '2.0', id, result: {} })
+      continue
+    }
+
+    if (method === 'session/set_config_option') {
+      const session = sessions.get(params?.sessionId)
+      if (!session) {
+        send({ jsonrpc: '2.0', id, error: { code: -32901, message: 'Session not found' } })
+        continue
+      }
+      if (params.configId === 'effort') {
+        if (!['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(params.value)) {
+          send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown configuration.' } })
+          continue
+        }
+        session.effort = params.value
+        send({ jsonrpc: '2.0', id, result: { configOptions: [] } })
+        continue
+      }
+      send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown configuration.' } })
       continue
     }
 
