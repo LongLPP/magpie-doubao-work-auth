@@ -19,7 +19,9 @@ import { buildProvider, buildModels, magpieModels, markFellBack } from './lib/mo
 import { DesktopSession, FALLBACK_BOT } from './lib/session.mjs'
 import { importDesktop } from './lib/desktop.mjs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { cacheRoot } from './lib/paths.mjs'
+import { createAcpSessionStore } from './lib/acp-session-store.mjs'
 import { cookiesFromHeader, clientInfoFromCookies } from './lib/cookie-import.mjs'
 import { cookiesFromDebugPort, launchDebugBrowser } from './lib/cdp.mjs'
 import { saveAccount, loadAccount, listAccounts, removeAccount } from './lib/vault.mjs'
@@ -331,26 +333,12 @@ export default async function DoubaoPodPlugin(input = {}) {
   const sessions = new Map()
 
   /**
-   * ACP 会话 id 表：键是「工作目录|模型」，值 { acpSessionId }。
+   * ACP 会话 id 表：键是「cliUid|会话|模型」，值 { acpSessionId }。
    *
-   * ACP 的会话在 CLI 那边，进程重启后 still 能用 session/load 捞回来，
-   * 所以这里落盘更划算——但先只放内存，等确认了 cwd 的取值稳定性再说。
+   * 落盘到数据目录的 acp-sessions.json：CLI 那边的会话重启后还能用
+   * session/load 捞回来，所以 magpie 重启后旧对话还能接上（issue #29 的追问）。
    */
-  const acpSessionMap = new Map()
-  const acpSessions = {
-    async get(key) {
-      return acpSessionMap.get(key)
-    },
-    async put(key, value) {
-      acpSessionMap.set(key, value)
-      // 长跑时这个表会一直涨（每个「目录+模型」一条）。按插入顺序淘汰最旧的，
-      // 丢了也不影响正确性——下一轮查不到就新建一个会话，只是少复用一次。
-      if (acpSessionMap.size > 200) {
-        const oldest = acpSessionMap.keys().next().value
-        if (oldest !== undefined) acpSessionMap.delete(oldest)
-      }
-    },
-  }
+  const acpSessions = createAcpSessionStore(join(cacheRoot(), 'acp-sessions.json'))
 
   function bindingOf(auth) {
     if (auth?.type !== 'api' || typeof auth.key !== 'string') {

@@ -11,6 +11,8 @@
 - **ACP：模型真的能切了（#48）。** 之前 `acp-*` 只拿来算会话键，从没把模型传给 CLI：不管选哪个 `acp-*`，会话都跑在 CLI 的默认模型上。现在每轮 prompt 前用 `session/set_model` 切到请求的模型；CLI 里没有的模型名直接 400 `acp_unknown_model`。`reasoning_effort`（或 `x-magpie-effort` 头）经 `session/set_config_option('effort')` 设档（low/medium/high/xhigh/max），模型不支持时报 400 `acp_invalid_effort`；`acp-` 模型声明 `reasoning: true` 并给出 variants，`agent_thought_chunk` 转成 `reasoning_content` 下发，正文不掺思考。
 - **ACP：会话可以新建、切换、查看了（#48）。** `x-magpie-session` 写 `new` 强制新建、`acp:<sessionId>` 切到已有会话（不存在报 404 `acp_session_not_found`）、`acp:list` 列当前工作目录的会话；响应头 `x-doubao-session` 和流末的 `doubao_session_id` 回传本轮用的豆包会话 id。
 - **风控验证窗口过完验证会自己关了，临时 profile 不再残留（#47）。** 窗口开着时每 30 秒用 `probeChallenge` 探一次（自带 30 秒节流），服务端放行（或冷却时间到）就 `closeVerifyWindow`：kill 进程树 + 删临时目录。窗口被手动关掉时也清 `doubao-login-*`、从「开着」表里摘掉；插件启动时顺手清掉超过 1 小时的过期残留。headless 没动——豆包风控认不认无头浏览器还没实测。
+- **网页路：历史里的 `<system-reminder>` 变了不再换会话（#46）。** 客户端每轮往历史里塞的提醒（时间、文件状态等）一变，会话键的哈希就跟着变，豆包那边每轮新开一个会话（一个简单问题冒出一堆会话）。现在算会话键前先把 reminder 块剥掉；真正的对话内容变了照样换会话。
+- **ACP：会话表落盘，magpie 重启后旧对话还能接上（#29 追问）。** 之前会话表只在内存里，一重启就丢、只能新建会话。现在写到数据目录的 `acp-sessions.json`，重启后用 `session/load` 把旧会话捞回来。
 
 ## 0.6.0-rc.4（2026-12-20）
 
