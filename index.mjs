@@ -208,9 +208,25 @@ async function acpModels(cliUid = null, force = false) {
     return catalog.models
   }
   // models() 会被宿主对每个账号逐个调用。模型清单刷新不能触发串行切号，
-  // 否则会停止正在进行的 ACP 会话并让整轮 listing 超时。只使用已有缓存，
-  // 过期或尚无缓存的非活跃账号留空，真正的 chat 请求再负责切号。
-  if (activeAcpKey !== null && activeAcpKey !== key) return catalog.models
+  // 否则会停止正在进行的 ACP 会话并让整轮 listing 超时。只使用已有缓存：
+  // 本账号有缓存（过期也先给）就用本账号的；还没有缓存时退到活跃账号的清单
+  // —— ACP 模型是本地 CLI 的能力，跟账号无关。否则新加的第二个 CLI 账号
+  // 在第一次发 chat 之前拿不到任何 acp- 模型，选不了模型也就永远切不过去。
+  if (activeAcpKey !== null && activeAcpKey !== key) {
+    if (catalog.models.length) return catalog.models
+    const activeCatalog = acpCatalogs.get(activeAcpKey)
+    if (activeCatalog?.models?.length) return activeCatalog.models
+    // 活跃账号也还没探过：退到任意一份已有清单（取最近一次）。
+    let latest = []
+    let latestAt = -1
+    for (const entry of acpCatalogs.values()) {
+      if (entry?.models?.length && (entry.at ?? 0) > latestAt) {
+        latest = entry.models
+        latestAt = entry.at ?? 0
+      }
+    }
+    return latest
+  }
   let probe = acpProbes.get(key)
   try {
     const client = await getAcpClient(cliUid)

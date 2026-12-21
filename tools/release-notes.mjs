@@ -20,6 +20,8 @@ export const LATEST = '0.6.0-rc.4'
  * 每条写成 `@用户 (#issue)`，生成时会拼成一行放在正文最后。
  */
 export const THANKS = {
+  '0.6.0-rc.4': ['@MengBad (PR #43)'],
+  '0.6.0-rc.3': ['@MengBad (PR #43)'],
   '0.6.0-rc.2': ['@haleaa (#36)', '@MingLi0506 (#40)', '@pigman18 (PR #35)', '@bibibiu-84 (#38)', '@zhushihao (#39)', '@LFZY-WE (#37)'],
   // 三个人各报了一个真问题：会话复用（#30）、额度墙（#32）、macOS 入口（#31）。
   '0.5.7': ['@bsbofmusic (#30)', '@shaco-4 (#32)', '@sabercomo (#31)'],

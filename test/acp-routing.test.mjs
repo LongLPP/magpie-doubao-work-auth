@@ -209,3 +209,52 @@ test('acpModels：模型缓存按 cliUid 分开', async () => {
     process.env.DOUBAO_CLI_PATH = previous
   }
 })
+
+test('acpModels：非活跃账号有缓存时直接返回自己的缓存，不切号', async () => {
+  _internal.resetAcpState()
+  const fakeCli = join(sandbox, 'fake-cli.exe')
+  await writeFile(fakeCli, '')
+  const previous = process.env.DOUBAO_CLI_PATH
+  process.env.DOUBAO_CLI_PATH = fakeCli
+  try {
+    const active = await _internal.getAcpClient('uid-a')
+    assert.equal(_internal.getActiveAcpKey(), 'uid-a')
+    const bModels = [{ modelId: 'person-deepseek-v4-1-flash', name: 'B' }]
+    // 故意放一份过期的缓存：非活跃账号照样返回，只是不去刷新。
+    _internal.acpCatalogs.set('uid-b', { at: Date.now() - 60 * 60 * 1000, models: bModels })
+    assert.deepEqual(await _internal.acpModels('uid-b'), bModels)
+    assert.deepEqual(await _internal.acpModels('uid-b', true), bModels)
+    assert.equal(_internal.getActiveAcpKey(), 'uid-a')
+    assert.equal(_internal.acpClients.size, 1)
+    assert.equal(_internal.acpClients.has('uid-b'), false)
+    assert.equal(await _internal.acpClients.get('uid-a'), active)
+  } finally {
+    process.env.DOUBAO_CLI_PATH = previous
+  }
+})
+
+test('acpModels：非活跃账号没缓存时退到活跃账号清单，新账号也能列到 acp 模型且不切号', async () => {
+  _internal.resetAcpState()
+  const fakeCli = join(sandbox, 'fake-cli.exe')
+  await writeFile(fakeCli, '')
+  const previous = process.env.DOUBAO_CLI_PATH
+  process.env.DOUBAO_CLI_PATH = fakeCli
+  try {
+    const active = await _internal.getAcpClient('uid-a')
+    const aModels = [{ modelId: 'person-deepseek-v4-1-flash', name: 'A' }]
+    _internal.acpCatalogs.set('uid-a', { at: Date.now(), models: aModels })
+
+    assert.deepEqual(await _internal.acpModels('uid-b'), aModels)
+
+    const auth = { type: 'api', key: JSON.stringify({ version: 1, uid: 'uid-b', source: 'cli', cliUid: 'uid-b', bot: '' }) }
+    const models = await hooks.provider.models({}, { auth })
+    assert.deepEqual(Object.keys(models), ['acp-deepseek-v4-1-flash'])
+
+    assert.equal(_internal.getActiveAcpKey(), 'uid-a')
+    assert.equal(_internal.acpClients.size, 1)
+    assert.equal(_internal.acpClients.has('uid-b'), false)
+    assert.equal(await _internal.acpClients.get('uid-a'), active)
+  } finally {
+    process.env.DOUBAO_CLI_PATH = previous
+  }
+})
