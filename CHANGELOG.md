@@ -13,6 +13,10 @@
 - **风控验证窗口过完验证会自己关了，临时 profile 不再残留（#47）。** 窗口开着时每 30 秒用 `probeChallenge` 探一次（自带 30 秒节流），服务端放行（或冷却时间到）就 `closeVerifyWindow`：kill 进程树 + 删临时目录。窗口被手动关掉时也清 `doubao-login-*`、从「开着」表里摘掉；插件启动时顺手清掉超过 1 小时的过期残留。headless 没动——豆包风控认不认无头浏览器还没实测。
 - **网页路：历史里的 `<system-reminder>` 变了不再换会话（#46）。** 客户端每轮往历史里塞的提醒（时间、文件状态等）一变，会话键的哈希就跟着变，豆包那边每轮新开一个会话（一个简单问题冒出一堆会话）。现在算会话键前先把 reminder 块剥掉；真正的对话内容变了照样换会话。
 - **ACP：会话表落盘，magpie 重启后旧对话还能接上（#29 追问）。** 之前会话表只在内存里，一重启就丢、只能新建会话。现在写到数据目录的 `acp-sessions.json`，重启后用 `session/load` 把旧会话捞回来。
+- **CLI 账号（第 4 种登录）不再被当成网页账号去查额度/签到（#49）。** 以前 `usage()` / `checkin()` 直接走网页 Session，CLI-only 账号没有网页凭据，报 `credential_missing` 并被 magpie 标成登录失效。现在额度返回空（下次成功读取会顺带清掉误标的 `signed out`），签到直接说不适用；`acp-*` 模型照常可用。
+- **从客户端读取：值为空的 Cookie 不再解出乱码（#50）。** 空值 Cookie 的明文正好只有 32 字节 host 摘要，以前用 `> 32` 判，摘要没被剥掉，拼进 Cookie 头后 Bun 直接报 `Header 'Cookie' has invalid value`，整次登录失败。现在 `>= 32` 也剥摘要，解出来的值不是可打印 ASCII 就丢弃这条。
+- **长对话触发压缩后，复用会话不再重发完整 `instructions`，`cached_tokens` 不再恒为 0（#51）。** 以前只压 prompt、不压复用轮次发的 delta，delta 里的 instructions 还是完整的（90 KB），`sentChars` 反超 `prompt`，`cacheDetail` 直接把缓存命中算成 0。现在 delta 跟 prompt 用同一压缩档裁 instructions 和最后一条消息。
+- **ACP：Cursor / Grok Build 的 `<user_query>` 包裹只发用户打的那一句（#52）。** 这两类客户端把问题包在 `<user_query>` 里、旁边带整段上下文；以前整段当 prompt 发过去，每轮重复上文、标签也显示在豆包里。现在取 `<user_query>` 里的正文（多段取最后一段），没有标签的消息照旧。
 
 ## 0.6.0-rc.4（2026-12-20）
 

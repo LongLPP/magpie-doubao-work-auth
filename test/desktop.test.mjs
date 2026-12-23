@@ -234,3 +234,35 @@ test('deviceId 也缺失时才报错（装错目录的情况）', async () => {
     await rm(base, { recursive: true, force: true })
   }
 })
+
+// ── 解密出来的 Cookie 值（#50）────────────────────────────────────────────
+// Chromium v10 的明文是「32 字节 host 摘要 + 值」。值为空时明文正好 32 字节。
+
+import { createCipheriv, createHash } from 'node:crypto'
+
+function v10(key, plain) {
+  const nonce = Buffer.alloc(12, 7)
+  const cipher = createCipheriv('aes-256-gcm', key, nonce)
+  const body = Buffer.concat([cipher.update(plain), cipher.final()])
+  return Buffer.concat([Buffer.from('v10', 'ascii'), nonce, body, cipher.getAuthTag()])
+}
+
+test('值为空的 Cookie（明文只有 32 字节 host 摘要）解出来是空串，不是乱码（#50）', () => {
+  const key = Buffer.alloc(32, 1)
+  const digest = createHash('sha256').update('.doubao.com').digest()
+  const out = _internal.decryptValue(key, v10(key, digest), '.doubao.com')
+  assert.equal(out, '', '32 字节摘要要剥掉，不能把二进制当值返回')
+})
+
+test('正常 Cookie 值照常解出来（摘要 + 值）', () => {
+  const key = Buffer.alloc(32, 2)
+  const digest = createHash('sha256').update('.doubao.com').digest()
+  const out = _internal.decryptValue(key, v10(key, Buffer.concat([digest, Buffer.from('abc123')])), '.doubao.com')
+  assert.equal(out, 'abc123')
+})
+
+test('摘要对不上、解出来是不可打印字节时丢弃（别让一条坏 Cookie 弄坏整个 Cookie 头）', () => {
+  const key = Buffer.alloc(32, 3)
+  const garbage = Buffer.alloc(48, 0xff)
+  assert.equal(_internal.decryptValue(key, v10(key, garbage), '.doubao.com'), '')
+})

@@ -534,3 +534,15 @@ test('x-magpie-session=acp:list 列出当前工作目录的会话', async () => 
     delete process.env.FAKE_ACP_MODE
   }
 })
+
+test('Cursor 风格 <user_query>：只发这一句，标签和上下文不带过去（#52）', () => {
+  const raw = '<system-reminder data-role="additional-data">\n<current_time>\nWednesday, December 23, 2026 at 17:56:26 GMT+8\n</current_time>\n</system-reminder>\n<user_query>我在深圳，明天是什么天气</user_query>'
+  assert.equal(lastUserText([{ role: 'user', content: raw }]), '我在深圳，明天是什么天气')
+  // 一份消息里裹了多段提问时，取最后那段（这次问的）
+  assert.equal(
+    lastUserText([{ role: 'user', content: '<user_query>第一次问的</user_query>\n<user_query>这次问的</user_query>' }]),
+    '这次问的',
+  )
+  // 没有 user_query 标签的消息不受影响
+  assert.equal(lastUserText([{ role: 'user', content: '普通的问题' }]), '普通的问题')
+})

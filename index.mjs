@@ -667,7 +667,14 @@ export default async function DoubaoPodPlugin(input = {}) {
 
       // ------------------------------------------------------------ 额度
       async usage(getAuth) {
-        const session = sessionFor(await getAuth())
+        const auth = await getAuth()
+        const binding = bindingOf(auth)
+        // CLI 账号（第 4 种登录方式）只有 CLI 登录态、没有网页 Cookie：不能走
+        // sessionFor，那会去读网页保管库而报 credential_missing，magpie 还会把
+        // 账号标成 signed out（#49）。CLI 自身也没有额度查询命令，如实回空额度、
+        // 不带 error / signIn ——成功读取也会顺带把之前误标的登录失效清掉。
+        if (binding.source === 'cli') return { windows: [] }
+        const session = sessionFor(auth)
         try {
           await session.ready()
         } catch (error) {
@@ -719,7 +726,14 @@ export default async function DoubaoPodPlugin(input = {}) {
 
       // ------------------------------------------------------------ 每日签到
       async checkin(getAuth) {
-        return runCheckin(sessionFor(await getAuth()))
+        const auth = await getAuth()
+        const binding = bindingOf(auth)
+        // CLI 账号没有网页登录态：签到查询走 sessionFor 会报 credential_missing
+        // 并被当成登录失效（#49）。明确告诉它不适用，也不碰网页 Session。
+        if (binding.source === 'cli') {
+          return { outcome: 'inactive', message: 'CLI 账号只有 ACP 模型，不提供网页签到查询' }
+        }
+        return runCheckin(sessionFor(auth))
       },
     },
 
