@@ -42,3 +42,18 @@ for (const where of ['ready', 'models']) {
     assert.ok(session.challengeLeft() > 0, '应该进入冷却')
   })
 }
+
+test('冷却期内的请求不把冷却续满 5 分钟（本地挡下的 403 不再 noteChallenge）', async () => {
+  const session = {
+    called: 0,
+    challengeUntil: Date.now() + 60_000,
+    challengeLeft() { return Math.max(0, this.challengeUntil - Date.now()) },
+    noteChallenge() { this.called += 1; this.challengeUntil = Math.max(this.challengeUntil, Date.now() + 5 * 60_000) },
+    async ready() {},
+    async models() { throw new Error('冷却中不该走到 models') },
+  }
+  const res = await chat(session, makeRequest())
+  assert.equal(res.status, 403)
+  assert.equal(session.called, 0, '冷却中再 noteChallenge 会把剩 1 分钟续成 5 分钟')
+  assert.ok(session.challengeLeft() <= 61_000, `冷却被延长了：还剩 ${session.challengeLeft()}ms`)
+})

@@ -17,6 +17,8 @@
 - **从客户端读取：值为空的 Cookie 不再解出乱码（#50）。** 空值 Cookie 的明文正好只有 32 字节 host 摘要，以前用 `> 32` 判，摘要没被剥掉，拼进 Cookie 头后 Bun 直接报 `Header 'Cookie' has invalid value`，整次登录失败。现在 `>= 32` 也剥摘要，解出来的值不是可打印 ASCII 就丢弃这条。
 - **长对话触发压缩后，复用会话不再重发完整 `instructions`，`cached_tokens` 不再恒为 0（#51）。** 以前只压 prompt、不压复用轮次发的 delta，delta 里的 instructions 还是完整的（90 KB），`sentChars` 反超 `prompt`，`cacheDetail` 直接把缓存命中算成 0。现在 delta 跟 prompt 用同一压缩档裁 instructions 和最后一条消息。
 - **ACP：Cursor / Grok Build 的 `<user_query>` 包裹只发用户打的那一句（#52）。** 这两类客户端把问题包在 `<user_query>` 里、旁边带整段上下文；以前整段当 prompt 发过去，每轮重复上文、标签也显示在豆包里。现在取 `<user_query>` 里的正文（多段取最后一段），没有标签的消息照旧。
+- **ACP：子代理单独分一条会话，不再打进主对话里。** magpie 传子代理 id（`x-magpie-subagent`）时键里带上它：主对话和它的子代理各用一条 ACP 会话，不串上下文。没有子代理头时键不变。记住的会话加载失败退回新建时也会在日志里说明（之前静默丢上下文，没法查）。
+- **建连阶段的风控也会进冷却并开验证窗口了（#44，Subufan）。** `session.ready` / `session.models` 阶段被 `captcha_required` 拦下时走的是外层 catch，以前既不进冷却也不开窗，后面每个请求继续裸撞上游。现在两处 catch 都调同一处理；冷却期内本地挡下的 403 不会再调 `noteChallenge`（不然客户端每重试一次就把冷却续满 5 分钟）。
 
 ## 0.6.0-rc.4（2026-12-20）
 
