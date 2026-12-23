@@ -2,33 +2,27 @@
 
 只记对使用者有影响的改动，内部重构不写。倒序排列。
 
-## 未发布
-
-- **许可改为 MITNC-1.0（MIT + NO CLAUDE）。** 从这一版起代码按 [LICENSE](LICENSE) 授权：除 Anthropic 及其关联方、代理、产品与自动化系统（Claude、Claude Code 等）之外，复制、修改、商用、再分发照旧；再分发时要带上 LICENSE 里那条排除条款。此前发布的版本仍是 MIT。
-- **ACP：按客户端会话分 ACP 会话，不再「同一个目录下所有对话共用一个」。** 之前按「工作目录 + 模型」复用会话：同目录下在 DSH / Claude Code 里切不同的对话，上下文会串到一起（#29）。现在优先用 magpie 转下来的客户端会话标识 `x-magpie-session`（Claude Code、Codex、OpenCode、DSH 都自带）来分；没有这个头时仍退回「目录 + 模型」。
-- **ACP：lastUserText 跳过只有 `<system-reminder>` 的 user 消息。** DSH 会把工作目录、运行时快照、时间等包成一条条 role=user 的 reminder 消息，之前取最后一条 user 文本就把 reminder 当成了用户输入，用户打的话一句没到豆包（#29）。现在从后往前找一个去掉 reminder 后还有字的；同一条里既有提醒又有正文时只留正文。
-- **ACP：DSH 的当前工作目录也能认出来了。** DSH 的 runtime-context 是 `Current working directory: "C:\..."`（JSON 引号串），magpie 解析的几种写法里没有这一种，于是 x-magpie-work-dir 不出现，ACP 的 cwd 退回 magpie 自己的目录（#29 截图里的 `.config\magpie`）。现在 magpie 没给目录头时，插件自己从 messages 的这句里取。
-- **ACP：模型真的能切了（#48）。** 之前 `acp-*` 只拿来算会话键，从没把模型传给 CLI：不管选哪个 `acp-*`，会话都跑在 CLI 的默认模型上。现在每轮 prompt 前用 `session/set_model` 切到请求的模型；CLI 里没有的模型名直接 400 `acp_unknown_model`。`reasoning_effort`（或 `x-magpie-effort` 头）经 `session/set_config_option('effort')` 设档（low/medium/high/xhigh/max），模型不支持时报 400 `acp_invalid_effort`；`acp-` 模型声明 `reasoning: true` 并给出 variants，`agent_thought_chunk` 转成 `reasoning_content` 下发，正文不掺思考。
-- **ACP：会话可以新建、切换、查看了（#48）。** `x-magpie-session` 写 `new` 强制新建、`acp:<sessionId>` 切到已有会话（不存在报 404 `acp_session_not_found`）、`acp:list` 列当前工作目录的会话；响应头 `x-doubao-session` 和流末的 `doubao_session_id` 回传本轮用的豆包会话 id。
-- **风控验证窗口过完验证会自己关了，临时 profile 不再残留（#47）。** 窗口开着时每 30 秒用 `probeChallenge` 探一次（自带 30 秒节流），服务端放行（或冷却时间到）就 `closeVerifyWindow`：kill 进程树 + 删临时目录。窗口被手动关掉时也清 `doubao-login-*`、从「开着」表里摘掉；插件启动时顺手清掉超过 1 小时的过期残留。headless 没动——豆包风控认不认无头浏览器还没实测。
-- **网页路：历史里的 `<system-reminder>` 变了不再换会话（#46）。** 客户端每轮往历史里塞的提醒（时间、文件状态等）一变，会话键的哈希就跟着变，豆包那边每轮新开一个会话（一个简单问题冒出一堆会话）。现在算会话键前先把 reminder 块剥掉；真正的对话内容变了照样换会话。
-- **ACP：会话表落盘，magpie 重启后旧对话还能接上（#29 追问）。** 之前会话表只在内存里，一重启就丢、只能新建会话。现在写到数据目录的 `acp-sessions.json`，重启后用 `session/load` 把旧会话捞回来。
-- **CLI 账号（第 4 种登录）不再被当成网页账号去查额度/签到（#49）。** 以前 `usage()` / `checkin()` 直接走网页 Session，CLI-only 账号没有网页凭据，报 `credential_missing` 并被 magpie 标成登录失效。现在额度返回空（下次成功读取会顺带清掉误标的 `signed out`），签到直接说不适用；`acp-*` 模型照常可用。
-- **从客户端读取：值为空的 Cookie 不再解出乱码（#50）。** 空值 Cookie 的明文正好只有 32 字节 host 摘要，以前用 `> 32` 判，摘要没被剥掉，拼进 Cookie 头后 Bun 直接报 `Header 'Cookie' has invalid value`，整次登录失败。现在 `>= 32` 也剥摘要，解出来的值不是可打印 ASCII 就丢弃这条。
-- **长对话触发压缩后，复用会话不再重发完整 `instructions`，`cached_tokens` 不再恒为 0（#51）。** 以前只压 prompt、不压复用轮次发的 delta，delta 里的 instructions 还是完整的（90 KB），`sentChars` 反超 `prompt`，`cacheDetail` 直接把缓存命中算成 0。现在 delta 跟 prompt 用同一压缩档裁 instructions 和最后一条消息。
-- **ACP：Cursor / Grok Build 的 `<user_query>` 包裹只发用户打的那一句（#52）。** 这两类客户端把问题包在 `<user_query>` 里、旁边带整段上下文；以前整段当 prompt 发过去，每轮重复上文、标签也显示在豆包里。现在取 `<user_query>` 里的正文（多段取最后一段），没有标签的消息照旧。
-- **ACP：子代理单独分一条会话，不再打进主对话里。** magpie 传子代理 id（`x-magpie-subagent`）时键里带上它：主对话和它的子代理各用一条 ACP 会话，不串上下文。没有子代理头时键不变。记住的会话加载失败退回新建时也会在日志里说明（之前静默丢上下文，没法查）。
-- **建连阶段的风控也会进冷却并开验证窗口了（#44，Subufan）。** `session.ready` / `session.models` 阶段被 `captcha_required` 拦下时走的是外层 catch，以前既不进冷却也不开窗，后面每个请求继续裸撞上游。现在两处 catch 都调同一处理；冷却期内本地挡下的 403 不会再调 `noteChallenge`（不然客户端每重试一次就把冷却续满 5 分钟）。
-
-## 0.6.0-rc.4（2026-12-20）
-
-- **ACP 多 CLI 账号改成串行切换。** 豆包 CLI 的共享服务是「每台机器一份」而不是「每个账号一份」：两个 CLI 账号的 client 同时存在时，后启动的会连到先启动的服务，请求实际用旧账号出票 —— 界面上标的是新账号，扣的是旧账号的积分。现在切号会先收掉旧进程树（包括共享服务子进程），等它真正退出后再在目标账号的隔离数据根里启动，保证当前请求用当前账号。同一时刻只能一个 CLI 账号在线；切号有额外开销（实测单轮 5–19 秒，切号时更久）；网页 Cookie 路不变。
-
-## 0.6.0-rc.3（2026-12-19）
+## 0.6.0-rc.3（2026-12-23）
 
 - **ACP 多账号：可以从本机豆包 CLI 账号添加多个账号了。** 登录方式里多了一条「从本机豆包 CLI 账号添加（需已 doubao login）」，填 `doubao auth status` 里的「用户 ID」就行。每个 CLI 账号有自己的数据目录（靠 `USERPROFILE` 隔离开），各自独立，不串登录态。
 - **`acp-` 请求按账号路由了。** 之前所有 `acp-` 请求都走同一个全局 CLI 登录态，跟当前账号无关；现在按 magpie 当前选中的账号，走它绑定的那个 CLI 账号（key 里的 `cliUid`）。没绑 `cliUid` 的老网页账号照旧走默认 CLI 账号。
+- **ACP 多 CLI 账号改成串行切换。** 豆包 CLI 的共享服务是「每台机器一份」而不是「每个账号一份」：两个 CLI 账号的 client 同时存在时，后启动的会连到先启动的服务，请求实际用旧账号出票 —— 界面上标的是新账号，扣的是旧账号的积分。现在切号会先收掉旧进程树（包括共享服务子进程），等它真正退出后再在目标账号的隔离数据根里启动，保证当前请求用当前账号。同一时刻只能一个 CLI 账号在线；切号有额外开销（实测单轮 5–19 秒，切号时更久）；网页 Cookie 路不变。
 - **网页那条路没变。** 网页 Cookie 账号的模型列表和请求一点没动。
+- **ACP：按客户端会话分 ACP 会话，不再「同一个目录下所有对话共用一个」。** 之前按「工作目录 + 模型」复用会话：同目录下在 DSH / Claude Code 里切不同的对话，上下文会串到一起（#29）。现在优先用 magpie 转下来的客户端会话标识 `x-magpie-session`（Claude Code、Codex、OpenCode、DSH 都自带）来分；没有这个头时仍退回「目录 + 模型」。
+- **ACP：会话表落盘，magpie 重启后旧对话还能接上（#29 追问）。** 之前会话表只在内存里，一重启就丢、只能新建会话。现在写到数据目录的 `acp-sessions.json`，重启后用 `session/load` 把旧会话捞回来。
+- **ACP：lastUserText 跳过只有 `<system-reminder>` 的 user 消息。** DSH 会把工作目录、运行时快照、时间等包成一条条 role=user 的 reminder 消息，之前取最后一条 user 文本就把 reminder 当成了用户输入，用户打的话一句没到豆包（#29）。现在从后往前找一个去掉 reminder 后还有字的；同一条里既有提醒又有正文时只留正文。
+- **ACP：DSH 的当前工作目录也能认出来了。** DSH 的 runtime-context 是 `Current working directory: "C:\..."`（JSON 引号串），magpie 解析的几种写法里没有这一种，于是 x-magpie-work-dir 不出现，ACP 的 cwd 退回 magpie 自己的目录（#29 截图里的 `.config\magpie`）。现在 magpie 没给目录头时，插件自己从 messages 的这句里取。
+- **ACP：Cursor / Grok Build 的 `<user_query>` 包裹只发用户打的那一句（#52）。** 这两类客户端把问题包在 `<user_query>` 里、旁边带整段上下文；以前整段当 prompt 发过去，每轮重复上文、标签也显示在豆包里。现在取 `<user_query>` 里的正文（多段取最后一段），没有标签的消息照旧。
+- **ACP：子代理单独分一条会话，不再打进主对话里。** magpie 传子代理 id（`x-magpie-subagent`）时键里带上它：主对话和它的子代理各用一条 ACP 会话，不串上下文。没有子代理头时键不变。记住的会话加载失败退回新建时也会在日志里说明（之前静默丢上下文，没法查）。
+- **ACP：模型真的能切了（#48）。** 之前 `acp-*` 只拿来算会话键，从没把模型传给 CLI：不管选哪个 `acp-*`，会话都跑在 CLI 的默认模型上。现在每轮 prompt 前用 `session/set_model` 切到请求的模型；CLI 里没有的模型名直接 400 `acp_unknown_model`。`reasoning_effort`（或 `x-magpie-effort` 头）经 `session/set_config_option('effort')` 设档（low/medium/high/xhigh/max），模型不支持时报 400 `acp_invalid_effort`；`acp-` 模型声明 `reasoning: true` 并给出 variants，`agent_thought_chunk` 转成 `reasoning_content` 下发，正文不掺思考。
+- **ACP：会话可以新建、切换、查看了（#48）。** `x-magpie-session` 写 `new` 强制新建、`acp:<sessionId>` 切到已有会话（不存在报 404 `acp_session_not_found`）、`acp:list` 列当前工作目录的会话；响应头 `x-doubao-session` 和流末的 `doubao_session_id` 回传本轮用的豆包会话 id。
+- **网页路：历史里的 `<system-reminder>` 变了不再换会话（#46）。** 客户端每轮往历史里塞的提醒（时间、文件状态等）一变，会话键的哈希就跟着变，豆包那边每轮新开一个会话（一个简单问题冒出一堆会话）。现在算会话键前先把 reminder 块剥掉；真正的对话内容变了照样换会话。
+- **风控验证窗口过完验证会自己关了，临时 profile 不再残留（#47）。** 窗口开着时每 30 秒用 `probeChallenge` 探一次（自带 30 秒节流），服务端放行（或冷却时间到）就 `closeVerifyWindow`：kill 进程树 + 删临时目录。窗口被手动关掉时也清 `doubao-login-*`、从「开着」表里摘掉；插件启动时顺手清掉超过 1 小时的过期残留。headless 没动——豆包风控认不认无头浏览器还没实测。
+- **建连阶段的风控也会进冷却并开验证窗口了（#44，Subufan）。** `session.ready` / `session.models` 阶段被 `captcha_required` 拦下时走的是外层 catch，以前既不进冷却也不开窗，后面每个请求继续裸撞上游。现在两处 catch 都调同一处理；冷却期内本地挡下的 403 不会再调 `noteChallenge`（不然客户端每重试一次就把冷却续满 5 分钟）。
+- **CLI 账号（第 4 种登录）不再被当成网页账号去查额度/签到（#49）。** 以前 `usage()` / `checkin()` 直接走网页 Session，CLI-only 账号没有网页凭据，报 `credential_missing` 并被 magpie 标成登录失效。现在额度返回空（下次成功读取会顺带清掉误标的 `signed out`），签到直接说不适用；`acp-*` 模型照常可用。
+- **从客户端读取：值为空的 Cookie 不再解出乱码（#50）。** 空值 Cookie 的明文正好只有 32 字节 host 摘要，以前用 `> 32` 判，摘要没被剥掉，拼进 Cookie 头后 Bun 直接报 `Header 'Cookie' has invalid value`，整次登录失败。现在 `>= 32` 也剥摘要，解出来的值不是可打印 ASCII 就丢弃这条。
+- **长对话触发压缩后，复用会话不再重发完整 `instructions`，`cached_tokens` 不再恒为 0（#51）。** 以前只压 prompt、不压复用轮次发的 delta，delta 里的 instructions 还是完整的（90 KB），`sentChars` 反超 `prompt`，`cacheDetail` 直接把缓存命中算成 0。现在 delta 跟 prompt 用同一压缩档裁 instructions 和最后一条消息。
+- **许可改为 MITNC-1.0（MIT + NO CLAUDE）。** 从这一版起代码按 [LICENSE](LICENSE) 授权：除 Anthropic 及其关联方、代理、产品与自动化系统（Claude、Claude Code 等）之外，复制、修改、商用、再分发照旧；再分发时要带上 LICENSE 里那条排除条款。此前发布的版本仍是 MIT。
 
 ## 0.6.0-rc.2（2026-12-18）
 
