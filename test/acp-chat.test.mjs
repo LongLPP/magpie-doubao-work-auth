@@ -546,3 +546,46 @@ test('Cursor 风格 <user_query>：只发这一句，标签和上下文不带过
   // 没有 user_query 标签的消息不受影响
   assert.equal(lastUserText([{ role: 'user', content: '普通的问题' }]), '普通的问题')
 })
+
+test('子代理（x-magpie-subagent）用单独一条 ACP 会话，不跟主对话混在一起', () => {
+  const req = (sid, sub) => new Request('https://x/y', {
+    headers: {
+      ...(sid ? { 'x-magpie-session': sid } : {}),
+      ...(sub ? { 'x-magpie-subagent': sub } : {}),
+    },
+  })
+  const main = acpSessionKey(req('sess-1'), '/dir', 'acp-x')
+  const subA = acpSessionKey(req('sess-1', 'sub-a'), '/dir', 'acp-x')
+  assert.notEqual(main, subA, '主对话和子代理不能共用一条 ACP 会话')
+  assert.equal(subA, acpSessionKey(req('sess-1', 'sub-a'), '/dir', 'acp-x'))
+  assert.notEqual(subA, acpSessionKey(req('sess-1', 'sub-b'), '/dir', 'acp-x'))
+  // 没有 x-magpie-session、只有 subagent 头时也要分开
+  assert.notEqual(acpSessionKey(req('', 'sub-a'), '/dir', 'acp-x'), '/dir|acp-x')
+})
+
+test('记住的会话 load 失败退回新建时打日志（不再静默丢上下文）', async () => {
+  const client = makeClient()
+  const sessions = makeSessions()
+  const warns = []
+  const origWarn = console.warn
+  console.warn = (...args) => { warns.push(args.join(' ')) }
+  try {
+    await sessions.put('k', { acpSessionId: 'gone-session-zzz' })
+    const response = await chatAcp(
+      { client, sessions, keyOf: () => 'k' },
+      new Request('https://www.doubao.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-magpie-work-dir': WORKDIR },
+        body: JSON.stringify({ model: 'acp-x', messages: [{ role: 'user', content: '你好' }] }),
+      }),
+    )
+    assert.equal(response.status, 200)
+    await drain(response)
+  } finally {
+    console.warn = origWarn
+    client.stop()
+    delete process.env.FAKE_ACP_MODE
+  }
+  assert.ok(warns.some((line) => line.includes('gone-session-zzz') && line.includes('改开新会话')), `应有退回新建的日志：${JSON.stringify(warns)}`)
+  assert.equal(sessions.map.get('k')?.acpSessionId, 'fake-session-1', '键下应改成新建的会话')
+})
