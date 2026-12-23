@@ -15,6 +15,13 @@
 
 | 贡献者 | 内容 | 相关链接 |
 | --- | --- | --- |
+| [@q969468098](https://github.com/q969468098) | 长对话压缩后复用轮次的 `delta` 没跟着压（`instructions` 还是完整的），`cached_tokens` 恒为 0，连最小复现代码都写好了 | [#51](https://github.com/miaocell/magpie-doubao-work-auth/issues/51) |
+| [@WangHan934](https://github.com/WangHan934) | 从客户端读取时值为空的 Cookie 解出乱码，把 Cookie 头弄成非法；连 `>= 32` 的修法和兜底都给了 | [#50](https://github.com/miaocell/magpie-doubao-work-auth/issues/50) |
+| [@LangzhuYue](https://github.com/LangzhuYue) | DSH 上用 `acp-` 模型时的多个问题（切对话串上下文、`<system-reminder>` 被当成提问、工作目录认错）；后来又把 CLI-only 账号的 usage/签到被当网页账号查的根因写清楚 | [#29](https://github.com/miaocell/magpie-doubao-work-auth/issues/29) [#49](https://github.com/miaocell/magpie-doubao-work-auth/issues/49) |
+| [@TwinkleEZ](https://github.com/TwinkleEZ) | `acp-*` 模型从没传给 CLI（永远跑默认模型）、思考强度/思考内容不传、会话不能新建/切换/查看，并附了补丁 | [#48](https://github.com/miaocell/magpie-doubao-work-auth/issues/48) |
+| [@wsh1031](https://github.com/wsh1031) | 简单问题在豆包里冒出一堆会话：客户端每次变的 `<system-reminder>` 把会话键带跑 | [#46](https://github.com/miaocell/magpie-doubao-work-auth/issues/46) |
+| [@shrekcg](https://github.com/shrekcg) | 风控验证窗口过完验证不关、临时 profile 不清理，连 `closeVerifyWindow` 没调用点都点出来了 | [#47](https://github.com/miaocell/magpie-doubao-work-auth/issues/47) |
+| [@MingLi0506](https://github.com/MingLi0506) | ACP 长任务空闲超时（#40）与 Cursor 的 `<user_query>` 包裹被整段发进豆包的问题 | [#40](https://github.com/miaocell/magpie-doubao-work-auth/issues/40) [#52](https://github.com/miaocell/magpie-doubao-work-auth/issues/52) |
 | [@kunxiang1](https://github.com/kunxiang1) | 「从客户端读取」失效的三个根因，都定位到了具体行：SQLite 内部页的子页号读错、profile 路径不认识 `aha/users/<hash>/profile_explorer`、v10 Cookie 的 host 摘要算错。这三处让那个登录方式一直是坏的 | [#16](https://github.com/miaocell/magpie-doubao-work-auth/issues/16) |
 | [@WeeZHnMin](https://github.com/WeeZHnMin) | 指出流式判定窗口对短回复是净损失，并给了「按首字符分流」的改法。还发现 `/responses` 那条路径没经过 `decodeReply`，工具调用会以裸 JSON 出现在正文里 | [#17](https://github.com/miaocell/magpie-doubao-work-auth/issues/17) |
 | [@codetin](https://github.com/codetin) | 「首字 15-25 秒」的详细现象和日志，包括缓存全未命中的观察 | [#9](https://github.com/miaocell/magpie-doubao-work-auth/issues/9) |
