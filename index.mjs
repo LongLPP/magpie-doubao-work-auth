@@ -17,6 +17,7 @@
  */
 import { buildProvider, buildModels, magpieModels, markFellBack } from './lib/models.mjs'
 import { DesktopSession, FALLBACK_BOT } from './lib/session.mjs'
+import { FeishuSession } from './lib/feishu.mjs'
 import { importDesktop } from './lib/desktop.mjs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -315,6 +316,76 @@ function acpMagpieModels(models) {
   }))
 }
 
+/**
+ * 额度轮询的节流参数。
+ *
+ * 缓存 30 秒 + 同一时刻只跑一次，既不掉数据新鲜度，也不会把 magpie 的轮询
+ * 放大成上游请求风暴；整体 12 秒超时避免上游挂住时 magpie 超时后插件仍留着
+ * 请求跑 3 分钟。
+ */
+const USAGE_TTL = 30_000
+const USAGE_DEADLINE = 12_000
+
+function withDeadline(promise, ms) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new ProviderError('获取额度超时，稍后会自动重试。', 504, 'usage_timeout')), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+/** 额度查询本体：抽出来给缓存 / 单飞包一层 */
+async function computeUsage(session) {
+  const signal = AbortSignal.timeout(USAGE_DEADLINE)
+  try {
+    await withDeadline(session.ready(signal), USAGE_DEADLINE)
+  } catch (error) {
+    return { error: String(error?.message || error).slice(0, 300), windows: [], ...(error?.signIn ? { signIn: error.signIn } : {}) }
+  }
+
+  // 两个接口分别取：任一瞬时失败不该让整块额度变成「暂时无法获取」
+  const settle = async (path, body) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { return await session.json(path, body, signal) }
+      catch (error) {
+        if (error?.signIn) throw error
+        if (signal.aborted || attempt === 1) return undefined
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      }
+    }
+    return undefined
+  }
+
+  try {
+    const summary = await settle('/alice/commerce/sale/subscription/quota/summary/', { product_line: 'membership' })
+    if (!summary) {
+      return { error: '额度汇总暂时取不到，稍后会自动重试', windows: [] }
+    }
+    // overview 只提供套餐名，拿不到就用 summary 里的订阅信息兜底
+    const overview = await settle('/alice/commerce/sale/subscription/overview/', { product_line: 'membership' })
+    // 活动赠送卡不在 overview 里，得单独问一次（官方额度页自己也调这个只读接口）。
+    // 免费体验账号唯一有额度的地方往往就是这里，不读的话界面只能显示「暂无额度」。
+    const cards = await settle('/alice/commerce/marketing/card/list/', {
+      status_in: [1, 2, 3, 4],
+      with_limit_status: true,
+    })
+    // 签到状态一并带上：额度卡片上直接能看到今天签没签。
+    // 缓存 10 分钟——签到的变化周期是按天的，没必要每次刷额度都去打一次上游。
+    let checkin = session.checkinCache
+    if (!checkin || Date.now() - (session.checkinAt ?? 0) > 600_000) {
+      try {
+        checkin = readCheckin(await session.json('/alice/ug/campaign/v3/detail/', { campaign_group_code: CAMPAIGN_SCENE }, signal))
+        session.checkinCache = checkin
+        session.checkinAt = Date.now()
+      } catch { /* 签到状态取不到不影响额度 */ }
+    }
+    return normalizeQuota(overview ?? {}, summary, session.name, checkin, cards)
+  } catch (error) {
+    if (!(error instanceof ProviderError)) throw error
+    return { error: error.message, windows: [], ...(error.signIn ? { signIn: error.signIn } : {}) }
+  }
+}
+
 /** 校验一个凭据能不能用，顺便拿到 uid / 名字 / bot */
 async function verify(session) {
   await session.ready()
@@ -358,8 +429,10 @@ export default async function DoubaoPodPlugin(input = {}) {
     const binding = bindingOf(auth)
     let session = sessions.get(binding.uid)
     if (!session) {
+      // 飞书源单独一个类：它每次都要回飞书读盘续期，TTL 和回落策略都不一样
+      const Session = binding.source === 'feishu' ? FeishuSession : DesktopSession
       // 没记 userDataDir 时不塞默认值，让 load() 自己去候选路径里找
-      session = new DesktopSession({ ...binding })
+      session = new Session({ ...binding })
       sessions.set(binding.uid, session)
     }
     return session
@@ -399,6 +472,41 @@ export default async function DoubaoPodPlugin(input = {}) {
       // 浏览器 / 客户端路径，那些只覆盖 Windows 和 macOS。Linux 上留着这两个选项
       // 只会让人点进去失败，所以按平台过滤，只留粘贴 Cookie。
       methods: [
+        // ⓪ 接入飞书 —— 主推路径：一个输入框都不弹，直接读飞书里已经登录的那个账号
+        //    （飞书把豆包工作当内嵌页面跑，登录态是 passport SSO 票据，
+        //    在飞书自己的 Chromium profile 里，不用填任何东西）
+        {
+          type: 'api',
+          keyless: true,
+          label: '从飞书接入豆包工作（免登录）',
+          placeholder: '直接读飞书里登着的豆包工作账号，什么都不用填',
+          async authorize(_inputs, { signal } = {}) {
+            const session = new FeishuSession({ profile: 'auto' }, { elevateVss: true })
+            try {
+              await session.ready(signal)
+            } catch (cause) {
+              const error = String(cause?.message || cause).slice(0, 520)
+              log('warn', `接入飞书失败：${error}`)
+              return { type: 'failed', error }
+            }
+            await adopt(session, { profile: session.profile, source: 'feishu' })
+            return {
+              type: 'success',
+              key: JSON.stringify({
+                version: 1, uid: session.uid, source: 'feishu',
+                profile: session.profile, bot: session.bot,
+              }),
+              accountId: String(session.uid),
+              metadata: {
+                email: `${session.name} · 飞书`,
+                uid: session.uid,
+                profile: session.profile,
+                source: 'feishu',
+              },
+            }
+          },
+        },
+
         // ① 粘贴 Cookie —— 不依赖任何客户端，多平台都能用
         {
           type: 'api',
@@ -762,53 +870,21 @@ export default async function DoubaoPodPlugin(input = {}) {
         // 不带 error / signIn ——成功读取也会顺带把之前误标的登录失效清掉。
         if (binding.source === 'cli') return { windows: [] }
         const session = sessionFor(auth)
-        try {
-          await session.ready()
-        } catch (error) {
-          return { error: String(error?.message || error).slice(0, 300), windows: [], ...(error?.signIn ? { signIn: error.signIn } : {}) }
+        // 额度轮询节流：magpie 开着窗口时可能每分钟
+        // 调几次 usage，每次都打 4 个上游接口的话后台流量本身就把账号送进风控。
+        // 缓存 30 秒 + 同一时刻只跑一次 + 12 秒整体超时。
+        if (session.usageCache && Date.now() - session.usageCache.at < USAGE_TTL) {
+          return session.usageCache.value
         }
-
-        // 两个接口分别取：任一瞬时失败不该让整块额度变成「暂时无法获取」
-        const settle = async (path, body) => {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try { return await session.json(path, body) }
-            catch (error) {
-              if (error?.signIn) throw error
-              if (attempt === 1) return undefined
-              await new Promise((resolve) => setTimeout(resolve, 400))
-            }
-          }
-          return undefined
-        }
-
-        try {
-          const summary = await settle('/alice/commerce/sale/subscription/quota/summary/', { product_line: 'membership' })
-          if (!summary) {
-            return { error: '额度汇总暂时取不到，稍后会自动重试', windows: [] }
-          }
-          // overview 只提供套餐名，拿不到就用 summary 里的订阅信息兜底
-          const overview = await settle('/alice/commerce/sale/subscription/overview/', { product_line: 'membership' })
-          // 活动赠送卡不在 overview 里，得单独问一次（官方额度页自己也调这个只读接口）。
-          // 免费体验账号唯一有额度的地方往往就是这里，不读的话界面只能显示「暂无额度」。
-          const cards = await settle('/alice/commerce/marketing/card/list/', {
-            status_in: [1, 2, 3, 4],
-            with_limit_status: true,
-          })
-          // 签到状态一并带上：额度卡片上直接能看到今天签没签。
-          // 缓存 10 分钟——签到的变化周期是按天的，没必要每次刷额度都去打一次上游。
-          let checkin = session.checkinCache
-          if (!checkin || Date.now() - (session.checkinAt ?? 0) > 600_000) {
-            try {
-              checkin = readCheckin(await session.json('/alice/ug/campaign/v3/detail/', { campaign_group_code: CAMPAIGN_SCENE }))
-              session.checkinCache = checkin
-              session.checkinAt = Date.now()
-            } catch { /* 签到状态取不到不影响额度 */ }
-          }
-          return normalizeQuota(overview ?? {}, summary, session.name, checkin, cards)
-        } catch (error) {
-          if (!(error instanceof ProviderError)) throw error
-          return { error: error.message, windows: [], ...(error.signIn ? { signIn: error.signIn } : {}) }
-        }
+        if (session.usagePending) return session.usagePending
+        const pending = computeUsage(session).then((value) => {
+          session.usageCache = { at: Date.now(), value }
+          return value
+        }).finally(() => {
+          if (session.usagePending === pending) session.usagePending = undefined
+        })
+        session.usagePending = pending
+        return pending
       },
 
       // ------------------------------------------------------------ 每日签到
@@ -845,7 +921,7 @@ export default async function DoubaoPodPlugin(input = {}) {
         let base = provider.models
         let fellBackWhy = ''
         try {
-          const catalog = await sessionFor(auth).models(undefined, true)
+          const catalog = await sessionFor(auth).models()
           base = magpieModels(catalog, PROVIDER)
         } catch (error) {
           log('warn', `获取豆包工作模型失败：${error?.message}`)

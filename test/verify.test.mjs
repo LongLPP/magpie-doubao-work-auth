@@ -105,46 +105,37 @@ test('用户关掉窗口后，冷却期内不再自动重开', async () => {
   }
 })
 
-test('watchPass：服务端放行后自动关掉验证窗口（#47）', async () => {
+test('watchPass：冷却归零后自动关掉验证窗口（#47）', async () => {
   const uid = 'watch-pass-1'
   let closed = 0
-  let probes = 0
+  let left = 60_000
   const browser = { close: async () => { closed += 1 } }
-  const session = {
-    binding: { uid },
-    jar: { cookies: new Map() },
-    challengeLeft: () => 60_000,
-    probeChallenge: async () => { probes += 1; return probes >= 2 },
-  }
+  const session = { binding: { uid }, jar: { cookies: new Map() }, challengeLeft: () => left }
   _internal.openWindows.set(uid, browser)
   try {
     assert.equal(_internal.watchPass(session, uid, { pollMs: 5 }), true)
     assert.equal(_internal.watchPass(session, uid, { pollMs: 5 }), false, '同一个账号不重复挂轮询')
-    await new Promise((resolve) => setTimeout(resolve, 120))
-    assert.equal(closed, 1, '放行后应调一次 closeVerifyWindow')
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.equal(closed, 0, '冷却还在就别关窗')
+    left = 0
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(closed, 1, '冷却归零后应调一次 closeVerifyWindow')
     assert.equal(_internal.openWindows.has(uid), false, '关掉后应从 openWindows 里摘掉')
   } finally {
     _internal.openWindows.delete(uid)
   }
 })
 
-test('watchPass：冷却时间已经到零时也关窗', async () => {
+test('watchPass：冷却已经到零时立刻关窗', async () => {
   const uid = 'watch-pass-zero'
   let closed = 0
-  let probes = 0
   const browser = { close: async () => { closed += 1 } }
-  const session = {
-    binding: { uid },
-    jar: { cookies: new Map() },
-    challengeLeft: () => 0,
-    probeChallenge: async () => { probes += 1; return false },
-  }
+  const session = { binding: { uid }, jar: { cookies: new Map() }, challengeLeft: () => 0 }
   _internal.openWindows.set(uid, browser)
   try {
     _internal.watchPass(session, uid, { pollMs: 5 })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await new Promise((resolve) => setTimeout(resolve, 40))
     assert.equal(closed, 1)
-    assert.equal(probes, 0, '冷却清零就不用再探了')
   } finally {
     _internal.openWindows.delete(uid)
   }
@@ -174,22 +165,20 @@ test('cleanupStaleProfiles：只删过期的 doubao-login-* 目录（#47）', ()
 test('closeVerifyWindow 会停掉等放行的轮询并关浏览器', async () => {
   const uid = 'close-stops-watch'
   let closed = 0
-  let probes = 0
+  let ticks = 0
   const browser = { close: async () => { closed += 1 } }
   const session = {
-    binding: { uid },
-    jar: { cookies: new Map() },
-    challengeLeft: () => 60_000,
-    probeChallenge: async () => { probes += 1; return false },
+    binding: { uid }, jar: { cookies: new Map() },
+    challengeLeft: () => { ticks += 1; return 60_000 },
   }
   _internal.openWindows.set(uid, browser)
   try {
     _internal.watchPass(session, uid, { pollMs: 10 })
     await closeVerifyWindow(session)
     assert.equal(closed, 1)
-    const seen = probes
+    const seen = ticks
     await new Promise((resolve) => setTimeout(resolve, 40))
-    assert.equal(probes, seen, '关掉窗口后不该再轮询')
+    assert.equal(ticks, seen, '关掉窗口后不该再轮询')
   } finally {
     _internal.openWindows.delete(uid)
   }
