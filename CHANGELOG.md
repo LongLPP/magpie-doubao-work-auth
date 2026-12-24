@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- **每日签到改为真的代签（可领取）。** `lib/checkin.mjs` 的 `checkin()` 现在会对未签到的账号 POST `/alice/ug/campaign/landing/checkin`（`{scene: group}`）。实测通过时返回 `checked_in:true / reward_amount:200 / continuous_days:1`，重复领取返回 `idempotent:true`（幂等）。`task_status` 不总是 2（实测 1 也能领），所以不再用 `claimable` 拦截；`710010702` 视为该账号当前无可领活动（inactive）。
+
 - **许可改为 MITNC-1.0（MIT + NO CLAUDE）。** 从这一版起代码按 [LICENSE](LICENSE) 授权：除 Anthropic 及其关联方、代理、产品与自动化系统（Claude、Claude Code 等）之外，复制、修改、商用、再分发照旧；再分发时要带上 LICENSE 里那条排除条款。此前发布的版本仍是 MIT。
 
 ## 0.5.8（2026-12-18）
