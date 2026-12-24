@@ -34,6 +34,9 @@ import { AcpClient, cliAvailable } from './lib/acp.mjs'
 import { chatAcp, isAcpModel, acpModelId, acpSessionKey } from './lib/acp-chat.mjs'
 import { scanCliAccounts, importCliAccount, listVaultCliAccounts } from './lib/cli-vault.mjs'
 import { ensureProfile, envForProfile, profileRootFor } from './lib/acp-profile.mjs'
+import {
+  CLI_PACKAGE, CLI_DOC_URL, MANUAL_COMMAND, findNpm, installState, openUrl, startBackgroundInstall,
+} from './lib/cli-install.mjs'
 
 export const PROVIDER = 'doubao'
 
@@ -584,6 +587,7 @@ export default async function DoubaoPodPlugin(input = {}) {
           keyless: true,
           label: '从本机豆包 CLI 账号添加（需已 doubao login）',
           placeholder: '本机已登录的豆包 CLI 账号',
+          // 老版 magpie 不认下面的 ask 钩子时的退路：手填用户 ID
           prompts: [{
             type: 'text',
             key: 'cliUid',
@@ -595,10 +599,93 @@ export default async function DoubaoPodPlugin(input = {}) {
               : '用户 ID 只能由字母、数字、下划线、连字符组成。',
           }],
 
+          // 点进来先看本机有没有装豆包 CLI（可选组件）：没装就给「现在帮你装 /
+          // 打开安装说明」；装了就把本机已登录的 CLI 账号列出来挑一个。
+          // magpie 的 ask 钩子：返回下一个问题，或 null（问完了）。
+          async ask(inputs = {}) {
+            if (String(inputs?.cliUid ?? '').trim() || String(inputs?.cliAction ?? '').trim()) return null
+            if (!cliAvailable()) {
+              const state = installState()
+              const tail = state?.state === 'running'
+                ? '\n正在后台安装，装好了再点一次这里。'
+                : state?.state === 'failed'
+                  ? `\n上次自动安装没成功（${state.error || '原因见日志'}）；可以再试一次，或打开安装说明手动装。`
+                  : ''
+              return {
+                type: 'select',
+                key: 'cliAction',
+                message: `没检测到豆包 CLI（可选组件，约 200 MB，只影响 acp- 开头的模型）。要怎么继续？${tail}`,
+                options: [
+                  { label: '现在帮我安装', value: 'install', hint: `npm i -g ${CLI_PACKAGE}（官方包，需要本机有 npm）` },
+                  { label: '打开安装说明', value: 'docs', hint: '浏览器打开 npm 页面，自己装' },
+                ],
+              }
+            }
+            let accounts = []
+            try { accounts = (await scanCliAccounts()).accounts } catch { accounts = [] }
+            const signed = accounts.filter((account) => account.hasSession)
+            // 一个都没登录 → 交给 authorize 报「还没登录」（那句话更直接）
+            if (!signed.length) return null
+            return {
+              type: 'select',
+              key: 'cliUid',
+              message: '选一个本机豆包 CLI 账号（已登录的才能用）',
+              options: signed.map((account) => ({ label: account.uid, value: account.uid, hint: '已登录' })),
+            }
+          },
+
           async authorize(inputs) {
-            const cliUid = String(inputs?.cliUid ?? '').trim()
+            const action = String(inputs?.cliAction ?? '').trim()
+            let cliUid = String(inputs?.cliUid ?? '').trim()
+
+            // 没装 CLI：按用户选的动作，后台安装 / 打开安装页
+            if (action === 'install' || action === 'docs') {
+              if (action === 'install') {
+                const npm = findNpm()
+                if (!npm) {
+                  await openUrl(CLI_DOC_URL).catch(() => {})
+                  return {
+                    type: 'failed',
+                    error: `本机没找到 npm，没法自动安装（已打开安装说明页）。\n手动装：先装 Node.js，再运行 ${MANUAL_COMMAND}；装完在终端运行 doubao login 扫码，然后回来点「从本机豆包 CLI 账号添加」。`,
+                  }
+                }
+                startBackgroundInstall()
+                return {
+                  type: 'failed',
+                  error: `正在后台安装豆包 CLI（约 1–5 分钟，200 MB 左右）。\n装好后在终端运行 doubao login 扫码，再回来点「从本机豆包 CLI 账号添加」。`,
+                }
+              }
+              await openUrl(CLI_DOC_URL).catch(() => {})
+              return {
+                type: 'failed',
+                error: `已打开安装说明页。\n装好后在终端运行 doubao login 扫码，再回来点「从本机豆包 CLI 账号添加」。`,
+              }
+            }
+
+            if (!cliAvailable()) {
+              // 没装 CLI 的话正常也没有 CLI 账号；登录目录里要是有账号（比如 CLI 被卸了但数据还在），
+              // 照常往下走。这里只在两样都没有时给安装指引。
+              let hasAccounts = false
+              try { hasAccounts = (await scanCliAccounts()).accounts.length > 0 } catch { hasAccounts = false }
+              if (!hasAccounts) {
+                return {
+                  type: 'failed',
+                  error: `还没装豆包 CLI（可选组件，只影响 acp- 模型）。\n再点一次「从本机豆包 CLI 账号添加」可以帮你安装；或者手动：${MANUAL_COMMAND}，装完 doubao login。`,
+                }
+              }
+            }
             try {
               const scan = await scanCliAccounts()
+              if (!cliUid) {
+                // 没选账号（比如列表没出来）：本机只有一个已登录账号就直接用它
+                const signed = scan.accounts.filter((account) => account.hasSession)
+                if (signed.length === 1) cliUid = signed[0].uid
+                else if (!signed.length) {
+                  return { type: 'failed', error: '本机豆包 CLI 还没登录。先在终端运行 doubao login 扫码，再回来点「从本机豆包 CLI 账号添加」。' }
+                } else {
+                  return { type: 'failed', error: `本机有 ${signed.length} 个已登录的豆包 CLI 账号，再点一次添加，从列表里选一个。` }
+                }
+              }
               const found = scan.accounts.find((account) => account.uid === cliUid)
               if (!found) {
                 return { type: 'failed', error: `本机豆包 CLI 没找到账号 ${cliUid}。先运行 doubao auth status 确认用户 ID。` }
