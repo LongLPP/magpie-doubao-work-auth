@@ -267,7 +267,9 @@ stdin.on('data', async (chunk) => {
             { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
           ],
         })
-        const approved = decision?.outcome?.outcome === 'selected'
+        // 授权结果是「选中了某个 option」：要看选的是不是 allow* 那一项，
+        // 拒绝也是 selected + reject_once（ACP 的语义）。
+        const approved = decision?.outcome?.outcome === 'selected' && /^allow/i.test(String(decision.outcome.optionId ?? ''))
         notify('session/update', {
           sessionId,
           update: {

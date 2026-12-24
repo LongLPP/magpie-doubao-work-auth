@@ -31,7 +31,7 @@ import { checkin as runCheckin, readCheckin, CAMPAIGN_SCENE } from './lib/checki
 import { normalizeQuota } from './lib/quota.mjs'
 import { ProviderError } from './lib/errors.mjs'
 import { icon } from './lib/icon.mjs'
-import { AcpClient, cliAvailable } from './lib/acp.mjs'
+import { AcpClient, cliAvailable, permissionDecision } from './lib/acp.mjs'
 import { chatAcp, isAcpModel, acpModelId, acpSessionKey } from './lib/acp-chat.mjs'
 import { scanCliAccounts, importCliAccount, listVaultCliAccounts } from './lib/cli-vault.mjs'
 import { ensureProfile, envForProfile, profileRootFor } from './lib/acp-profile.mjs'
@@ -95,12 +95,19 @@ function sliceLines(content, line, limit) {
   return lines.slice(from, to).join('\n')
 }
 
-/** AcpClient 共用的请求处理：授权策略 + fs 读写。语义与 0.6.0-rc.2 完全一致。 */
-async function acpRequestHandler(method, params) {
-  // 授权策略：批准。ACP 的工具读文件不需要授权，写文件和跑命令才会问。
-  // 想改成「先问用户」的话，这里换成 denyPermission() 并自己接管审批。
+/** AcpClient 共用的请求处理：授权策略 + fs 读写。 */
+async function acpRequestHandler(method, params, client) {
+  // 授权策略：工作目录里干活放行，越界和删除不批（见 lib/acp.mjs 的
+  // permissionDecision）。ACP 的会话是以某个工作目录建的，模型不该动到目录外面。
   if (method === 'session/request_permission') {
-    return { outcome: { outcome: 'selected', optionId: 'allow_once' } }
+    const cwd = client?.cwdForSession?.(params?.sessionId) ?? ''
+    const decision = permissionDecision(params, { cwd, allowDelete: process.env.DOUBAO_ACP_ALLOW_DELETE === '1' })
+    if (!/^allow_/.test(String(decision?.outcome?.optionId ?? ''))) {
+      const kind = params?.toolCall?.kind ?? 'tool'
+      const where = (params?.toolCall?.locations ?? []).map((item) => item?.path ?? item).filter(Boolean).join('、')
+      console.warn(`[doubao] ACP 拒绝了一次 ${kind} 授权${where ? `（${where}）` : ''}：不在工作目录 ${cwd || '（未知）'} 内，或属于删除操作。`)
+    }
+    return decision
   }
   // initialize 里我们声明了 fs.readTextFile / writeTextFile 能力，CLI 真会
   // 发这两个请求过来。以前这里一律回 null，CLI 拿到 null 就停在那儿等，
